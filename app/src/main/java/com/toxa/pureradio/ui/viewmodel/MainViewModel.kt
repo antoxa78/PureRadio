@@ -99,6 +99,9 @@ enum class AppLanguage {
     English, Russian, Ukrainian
 }
 
+// Media3's PlaybackService/LocalBinder/buildPlayer are marked @UnstableApi; opt in for the
+// whole ViewModel instead of annotating every property/method that touches them.
+@OptIn(UnstableApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = RadioRepository()
     private var player: ExoPlayer? = null
@@ -725,11 +728,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * or `=` can't desync the key/value pairs on re-import. Paired with [decodePlaylistField].
      */
     private fun encodePlaylistField(value: String): String =
-        java.net.URLEncoder.encode(value, "UTF-8")
+        // Spaces are written as %20 rather than the URLEncoder default '+', so a literal '+'
+        // in a name survives a round trip. URLDecoder still reads both forms, keeping
+        // backups made by older versions (which used '+') readable.
+        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     /** Reverses [encodePlaylistField], tolerating plain (older, un-encoded) values. */
     private fun decodePlaylistField(value: String): String =
         try { java.net.URLDecoder.decode(value, "UTF-8") } catch (e: Exception) { value }
+
+    /** Makes a value safe inside a quoted M3U attribute (no quotes or line breaks). */
+    private fun extinfAttribute(value: String): String =
+        value.replace("\"", "'").replace(Regex("[\\r\\n]+"), " ")
 
     private fun generateM3uContent(): String {
         val stations = _favoriteStations.value
@@ -752,9 +762,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stations.forEach { station ->
             // Commas delimit the title in the standard EXTINF format, so a comma in the
             // station name would otherwise get read back by other players (and our own
-            // fallback parsing) as ending the title early.
-            val extinfSafeName = station.name.replace(",", " ").replace("\n", " ")
-            content.append("#EXTINF:-1 tvg-id=\"${station.stationUuid}\" tvg-logo=\"${station.favicon}\" group-title=\"${station.tags}\" tvg-country=\"${station.countryCode ?: ""}\",$extinfSafeName\n")
+            // fallback parsing) as ending the title early. Carriage returns must go too:
+            // readLines() splits on them, which used to turn the rest of a name into a
+            // bogus station entry on re-import.
+            val extinfSafeName = station.name
+                .replace(",", " ")
+                .replace(Regex("[\\r\\n]+"), " ")
+                .trim()
+            content.append(
+                "#EXTINF:-1 tvg-id=\"${extinfAttribute(station.stationUuid)}\"" +
+                    " tvg-logo=\"${extinfAttribute(station.favicon)}\"" +
+                    " group-title=\"${extinfAttribute(station.tags)}\"" +
+                    " tvg-country=\"${extinfAttribute(station.countryCode ?: "")}\"," +
+                    "$extinfSafeName\n"
+            )
             // Custom tag for full station metadata recovery. Every field is percent-encoded
             // so a name/tag containing ';' or '=' can't corrupt the other fields on import.
             content.append(
@@ -766,6 +787,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "country=${encodePlaylistField(station.country)};" +
                     "countrycode=${encodePlaylistField(station.countryCode ?: "")};" +
                     "lang=${encodePlaylistField(station.language)};" +
+                    // Needed by Best Stream Quality to recognise other streams of this station.
+                    "homepage=${encodePlaylistField(station.homepage ?: "")};" +
                     "votes=${station.votes};" +
                     "codec=${encodePlaylistField(station.codec ?: "")};" +
                     "bitrate=${station.bitrate}\n"
@@ -777,22 +800,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun parsePlaylistLines(lines: List<String>): ParsedBackup {
         if (lines.isEmpty()) return ParsedBackup(emptyList(), null)
-        
-        val firstLine = lines.firstOrNull { it.isNotBlank() }?.trim()?.removePrefix("\uFEFF") ?: return ParsedBackup(emptyList(), null)
-        
+
+        // Strip a UTF-8 BOM from the first non-blank line before dispatching. Detection
+        // already ignored it, but the parsers didn't — a BOM-prefixed "#EXTM3U" header then
+        // fell into the "bare URL" branch and became a bogus station.
+        val normalizedLines = lines.toMutableList()
+        val firstContentIndex = normalizedLines.indexOfFirst { it.isNotBlank() }
+        if (firstContentIndex >= 0) {
+            normalizedLines[firstContentIndex] =
+                normalizedLines[firstContentIndex].removePrefix("\uFEFF")
+        }
+        val firstLine = normalizedLines.firstOrNull { it.isNotBlank() }?.trim()
+            ?: return ParsedBackup(emptyList(), null)
+
         return when {
-            firstLine.startsWith("#EXTM3U", ignoreCase = true) -> parseM3uLines(lines)
+            firstLine.startsWith("#EXTM3U", ignoreCase = true) -> parseM3uLines(normalizedLines)
             // A combined backup may contain only home curation (no stations). Route it to the
             // M3U parser directly so its HOME tag isn't mistaken for a bare PLS key=value file.
-            firstLine.startsWith("#EXT-X-PURE-RADIO-HOME:", ignoreCase = true) -> parseM3uLines(lines)
-            firstLine.startsWith("[playlist]", ignoreCase = true) -> parsePlsLines(lines)
+            firstLine.startsWith("#EXT-X-PURE-RADIO-HOME:", ignoreCase = true) -> parseM3uLines(normalizedLines)
+            firstLine.startsWith("[playlist]", ignoreCase = true) -> parsePlsLines(normalizedLines)
             firstLine.contains("=", ignoreCase = false) && firstLine.any { it.isDigit() } -> {
                 // Might be a PLS file without header (e.g. File1=url or URL1=url)
-                parsePlsLines(lines)
+                parsePlsLines(normalizedLines)
             }
             else -> {
                 // Try M3U even if no header, or just plain list of URLs
-                parseM3uLines(lines)
+                parseM3uLines(normalizedLines)
             }
         }
     }
@@ -842,6 +875,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return ParsedBackup(importedStations, null)
     }
 
+    /**
+     * Title part of an `#EXTINF` line: everything after the first comma that is not inside
+     * a quoted attribute value. A plain `split(",").last()` broke titles that contain commas
+     * ("Radio News, Sports") and quoted attributes that contain commas.
+     */
+    private fun extinfTitle(line: String): String {
+        var inQuotes = false
+        for (index in line.indices) {
+            when (line[index]) {
+                '"' -> inQuotes = !inQuotes
+                ',' -> if (!inQuotes) return line.substring(index + 1).trim()
+            }
+        }
+        return ""
+    }
+
     private fun parseM3uLines(lines: List<String>): ParsedBackup {
         val importedStations = mutableListOf<Station>()
         var currentName = ""
@@ -851,6 +900,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var currentCountry = ""
         var currentCountryCode = ""
         var currentLanguage = ""
+        var currentHomepage: String? = null
         var currentVotes = 0
         var currentCodec = ""
         var currentBitrate = 0
@@ -890,6 +940,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentCountry = map["country"] ?: ""
                     currentCountryCode = map["countrycode"] ?: ""
                     currentLanguage = map["lang"] ?: ""
+                    currentHomepage = map["homepage"]?.takeIf { it.isNotBlank() }
                     currentVotes = map["votes"]?.toIntOrNull() ?: 0
                     currentCodec = map["codec"] ?: ""
                     currentBitrate = map["bitrate"]?.toIntOrNull() ?: 0
@@ -903,8 +954,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val regex = "tvg-logo=\"([^\"]*)\"".toRegex()
                         currentFavicon = regex.find(trimmedLine)?.groupValues?.get(1) ?: ""
                     }
-                    val namePart = trimmedLine.split(",").lastOrNull() ?: ""
-                    if (currentName.isEmpty()) currentName = namePart.trim()
+                    if (currentName.isEmpty()) currentName = extinfTitle(trimmedLine)
                 }
                 !trimmedLine.startsWith("#") && trimmedLine.isNotBlank() -> {
                     val url = trimmedLine
@@ -921,12 +971,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         language = currentLanguage,
                         votes = currentVotes,
                         codec = currentCodec,
-                        bitrate = currentBitrate
+                        bitrate = currentBitrate,
+                        homepage = currentHomepage
                     ))
                     
                     // Reset for next station
                     currentName = ""; currentUuid = ""; currentFavicon = ""; currentTags = ""
                     currentCountry = ""; currentCountryCode = ""; currentLanguage = ""
+                    currentHomepage = null
                     currentVotes = 0; currentCodec = ""; currentBitrate = 0
                 }
             }
@@ -1407,10 +1459,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun matchesBitrateFilter(station: Station, bitrates: Set<BitrateFilter>): Boolean {
         if (bitrates.isEmpty()) return true
         val br = station.bitrate
-        val isFlac = station.codec.equals("FLAC", ignoreCase = true) || 
+        // A high bitrate alone does NOT mean lossless: 1000+ kbps AAC/H.264 streams are
+        // common, and the old `br >= 900` check filed them under FLAC while removing them
+        // from High. Only trust explicit metadata.
+        val isFlac = station.codec.equals("FLAC", ignoreCase = true) ||
                      station.tags.contains("flac", ignoreCase = true) ||
-                     station.name.contains("flac", ignoreCase = true) ||
-                     br >= 900
+                     station.name.contains("flac", ignoreCase = true)
         
         return (bitrates.contains(BitrateFilter.Low) && br < 192 && !isFlac) ||
                 (bitrates.contains(BitrateFilter.High) && br >= 192 && !isFlac) ||
@@ -1798,9 +1852,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val updatedStations = repository.getStationsByUuid(uuids)
                 if (updatedStations.isNotEmpty()) {
-                    val currentOrder = _recentStations.value.map { it.stationUuid }
-                    val updatedList = currentOrder.mapNotNull { uuid ->
-                        updatedStations.find { it.stationUuid == uuid }
+                    // Replace only the entries the API returned and keep every other entry
+                    // in place. The old mapNotNull() dropped stations that the server didn't
+                    // return (imported playlists with locally-generated UUIDs, temporarily
+                    // missing stations, mixed old/new entries), silently losing history.
+                    val updatesByUuid = updatedStations.associateBy { it.stationUuid }
+                    val updatedList = _recentStations.value.map { station ->
+                        updatesByUuid[station.stationUuid] ?: station
                     }
                     _recentStations.value = updatedList
                     saveRecentsToPrefs(updatedList)
@@ -2354,8 +2412,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.stop()
             it.clearMediaItems()
 
+            // radio-browser's `url` is often a .pls/.m3u redirector or an API endpoint;
+            // `url_resolved` is the direct stream and plays far more reliably.
+            val streamUrl = finalStation.urlResolved?.takeIf { resolved -> resolved.isNotBlank() }
+                ?: finalStation.url
             val mediaItemBuilder = MediaItem.Builder()
-                .setUri(finalStation.url)
+                .setUri(streamUrl)
                 .setMediaId(finalStation.stationUuid)
                 .setMediaMetadata(
                     androidx.media3.common.MediaMetadata.Builder()
@@ -2363,7 +2425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .build()
                 )
 
-            if (finalStation.url.contains("m3u8", ignoreCase = true) ||
+            if (streamUrl.contains("m3u8", ignoreCase = true) ||
                 finalStation.codec.equals("hls", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
             }
@@ -2494,7 +2556,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val index = list.indexOfFirst { isNowPlaying(it, current) }
-        if (index != -1) {
+        if (index == -1) {
+            // The playing station isn't part of the visible list any more (navigation or
+            // filter changed, playback was restored, the list was replaced). Starting at
+            // the top is better than silently ignoring Next — which also left the
+            // automatic skip-after-error stuck when the failed station had left the list.
+            playStation(list.first(), !isAuto)
+        } else {
             val nextIndex = (index + 1) % list.size
             playStation(list[nextIndex], !isAuto)
         }
@@ -2522,10 +2590,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (list.isEmpty()) return
         val index = list.indexOfFirst { isNowPlaying(it, current) }
-        if (index != -1) {
-            val prevIndex = if (index - 1 < 0) list.size - 1 else index - 1
-            playStation(list[prevIndex])
+        val prevIndex = if (index == -1) {
+            // Same as Next: fall back to the last entry instead of doing nothing.
+            list.size - 1
+        } else if (index - 1 < 0) {
+            list.size - 1
+        } else {
+            index - 1
         }
+        playStation(list[prevIndex])
     }
 
     fun togglePlayPause() {

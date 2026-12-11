@@ -677,16 +677,37 @@ fun formatElapsed(millis: Long): String {
     }
 }
 
-/** Decoder line such as "AAC 128k 44kHz Stereo", shared by the Now Playing bar and screensaver. */
+/**
+ * Decoder line such as "AAC 128k 44.1kHz Stereo", shared by the Now Playing bar and
+ * screensaver. Returns an empty string when nothing is known (callers hide the chip rather
+ * than showing a bogus "0k").
+ */
 @OptIn(UnstableApi::class)
 fun formatTechnicalInfo(format: androidx.media3.common.Format?, station: Station): String {
-    if (format == null) return "${station.bitrate}k"
-    val kbps = if (format.bitrate > 0) "${format.bitrate / 1000}k" else "${station.bitrate}k"
-    val samplerate = if (format.sampleRate > 0) "${format.sampleRate / 1000}kHz" else ""
+    val knownCodec = station.codec.orEmpty().trim().uppercase()
+        .takeIf { it.isNotEmpty() && it != "UNKNOWN" }
+    val knownBitrate = station.bitrate.takeIf { it > 0 }?.let { "${it}k" }
+
+    if (format == null) {
+        return listOfNotNull(knownCodec, knownBitrate).joinToString(" ")
+    }
+
+    val kbps = when {
+        format.bitrate > 0 -> "${format.bitrate / 1000}k"
+        else -> knownBitrate
+    }.orEmpty()
+    val samplerate = if (format.sampleRate > 0) {
+        // 44100 must read "44.1kHz", not "44kHz"; 48000 stays "48kHz".
+        val khz = format.sampleRate / 1000.0
+        String.format(Locale.US, "%.3f", khz).trimEnd('0').trimEnd('.') + "kHz"
+    } else {
+        ""
+    }
     val codec = format.sampleMimeType?.removePrefix("audio/")?.uppercase()
         ?.replace("MPEG", "MP3")
         ?.replace("MP4A-LATM", "AAC")
-        ?: station.codec.orEmpty().uppercase()
+        ?.takeIf { it.isNotEmpty() && it != "UNKNOWN" }
+        ?: knownCodec.orEmpty()
     val channels = when (format.channelCount) {
         1 -> "Mono"
         2 -> "Stereo"
@@ -874,6 +895,9 @@ fun MainScreen(viewModel: MainViewModel) {
     val tags by viewModel.tags.collectAsState()
     val countries by viewModel.countries.collectAsState()
     val currentStation by viewModel.currentStation.collectAsState()
+    // Collected so toggling a favourite recomposes the Now Playing bar / grid badges even
+    // while paused. isFavorite() itself only reads non-observable StateFlow.value fields.
+    val favorites by viewModel.favorites.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val isInitialized by viewModel.isInitialized.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -927,6 +951,9 @@ fun MainScreen(viewModel: MainViewModel) {
 
     // Backup fallback for TVs without a system document picker: let a file manager's
     // "Save to..." (ACTION_SEND) receiver choose the destination folder.
+    // Resolved here (configuration-aware) rather than via LocalContext.getString() inside
+    // the effect, which lint flags as potentially stale after a locale change.
+    val backupChooserTitle = stringResource(R.string.settings_backup_favs)
     LaunchedEffect(backupShareRequest) {
         val request = backupShareRequest ?: return@LaunchedEffect
         try {
@@ -944,7 +971,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 send.component = target
                 context.startActivity(send)
             } else {
-                context.startActivity(Intent.createChooser(send, context.getString(R.string.settings_backup_favs)))
+                context.startActivity(Intent.createChooser(send, backupChooserTitle))
             }
         } catch (e: Exception) {
             viewModel.setError("No app available to save the backup")
@@ -1629,7 +1656,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 NowPlayingBar(
                     station = station,
                     isPlaying = isPlaying,
-                    isFavorite = viewModel.isFavorite(station),
+                    isFavorite = favorites.contains(station.stationUuid) || viewModel.isFavorite(station),
                     playbackTime = playbackTime,
                     playbackDuration = playbackDuration,
                     mediaMetadata = mediaMetadata,
@@ -1734,7 +1761,9 @@ fun MainScreen(viewModel: MainViewModel) {
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            if (isAlreadyFavorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
+                            // Filled heart when it is already a favourite, outline when the
+                            // dialog is offering to add it (matches the title/button text).
+                            if (isAlreadyFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = null,
                             modifier = Modifier.size(40.dp),
                             tint = readableAccent()
@@ -2214,6 +2243,9 @@ fun SettingsScreen(
     onPermissionRequest: () -> Unit
 ) {
     androidx.compose.ui.platform.LocalContext.current
+    // Configuration-aware locale: Locale.getDefault() inside a composable would not be
+    // re-read when the in-app language changes.
+    val settingsLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val visibleGenres by viewModel.visibleGenres.collectAsState()
     val tags by viewModel.tags.collectAsState()
     val filteredTags by viewModel.filteredTags.collectAsState()
@@ -2750,7 +2782,7 @@ fun SettingsScreen(
                         headlineContent = { Text(stringResource(R.string.settings_force_refresh)) },
                         supportingContent = {
                             val dateStr = if (lastUpdate > 0) {
-                                SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(lastUpdate))
+                                SimpleDateFormat("MMM dd, HH:mm", settingsLocale).format(Date(lastUpdate))
                             } else stringResource(R.string.last_synced_never)
                             Text(stringResource(R.string.last_synced_format, dateStr, serverStats?.stations?.toString() ?: "..."))
                         },
@@ -2831,7 +2863,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
-                                    "Build: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(BuildConfig.BUILD_TIME))} • v${BuildConfig.VERSION_NAME}",
+                                    "Build: ${SimpleDateFormat("yyyy-MM-dd HH:mm", settingsLocale).format(Date(BuildConfig.BUILD_TIME))} • v${BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.labelSmall, 
                                     color = Color.Gray
                                 )
@@ -3512,6 +3544,8 @@ fun StationGrid(
     val playingFromUuid by viewModel.playingFromUuid.collectAsState()
     val selectedNavItem by viewModel.selectedNavItem.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    // Observe favourites so the heart badges update immediately when one is toggled.
+    val favorites by viewModel.favorites.collectAsState()
     val focusRequester = remember { FocusRequester() }
     val loadMoreFocusRequester = remember { FocusRequester() }
     var loadMoreCount by remember { mutableIntStateOf(0) }
@@ -3582,7 +3616,8 @@ fun StationGrid(
                 itemsIndexed(stations, key = { _, station -> station.stationUuid }) { index, station ->
                     StationCard(
                         station = station,
-                        isFavorite = selectedNavItem != NavigationItem.Favourites && viewModel.isFavorite(station),
+                        isFavorite = selectedNavItem != NavigationItem.Favourites &&
+                            (favorites.contains(station.stationUuid) || viewModel.isFavorite(station)),
                         // A better stream of this entry may be playing under another UUID.
                         isCurrent = currentStation != null &&
                             (currentStation?.stationUuid == station.stationUuid || playingFromUuid == station.stationUuid),
@@ -4078,19 +4113,20 @@ fun Screensaver(viewModel: MainViewModel) {
                         
                         // Technical info
                         val technicalInfo = formatTechnicalInfo(audioFormat, station)
-
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        ) {
-                            Text(
-                                text = technicalInfo,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = readableAccent(),
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                        if (technicalInfo.isNotEmpty()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            ) {
+                                Text(
+                                    text = technicalInfo,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = readableAccent(),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
 
                         val displayTitle = if (!mediaMetadata?.title.isNullOrEmpty()) {
@@ -4394,17 +4430,19 @@ fun NowPlayingBar(
                         if (isPlaying && playbackDuration <= 0) {
                             LiveBadge()
                         }
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                        ) {
-                            Text(
-                                text = technicalInfo,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
+                        if (technicalInfo.isNotEmpty()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                colors = SurfaceDefaults.colors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                            ) {
+                                Text(
+                                    text = technicalInfo,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 

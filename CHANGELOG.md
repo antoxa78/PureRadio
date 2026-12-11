@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.3] - 2026-12-11
+
+### Fixed
+- **Recent stations could disappear**: refreshing metadata no longer drops entries the API didn't return (imported playlists, temporarily missing stations, or mixed old/new results).
+- **Backup / Restore fidelity**: backups now include each station's homepage (so Best Stream Quality works after restoring), preserve literal `+` characters in names, and sanitize carriage returns that could split one station into two on re-import.
+- **External M3U titles**: station names containing commas (and quoted attributes containing commas) are no longer truncated.
+- **Favourite state updates immediately** in the Now Playing bar and station tiles, including while playback is paused; the favourite dialog's heart icon now matches the action.
+- **Next / Previous** no longer silently do nothing when the playing station is not in the visible list (e.g. after changing navigation or filters); they fall back to the first/last entry, so automatic skip-after-error also keeps working.
+- **FLAC filter** no longer treats any stream ≥900 kbps as FLAC; high-bitrate AAC/H.264 stations stay in High.
+- **Technical info** no longer shows a bogus `0k` bitrate when it is unknown and now reports 44.1 kHz correctly instead of 44 kHz.
+- **Playback** prefers Radio Browser's `url_resolved`, so stations whose `url` is a `.pls`/`.m3u` redirector play reliably.
+- **UTF-8 BOM** at the start of a restored playlist no longer creates a bogus station.
+- Full debug lint now passes (fixed Compose locale/context and Media3 opt-in errors).
+
 ## [1.4.2] - 2026-10-27
 
 ### Added
