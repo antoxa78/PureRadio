@@ -21,8 +21,8 @@ android {
         applicationId = "com.toxa.pureradio"
         minSdk = 28
         targetSdk = 36
-        versionCode = 22
-        versionName = "1.4.3"
+        versionCode = 23
+        versionName = "1.4.4"
 
         buildConfigField("Long", "BUILD_TIME", "${System.currentTimeMillis()}L")
     }

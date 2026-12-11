@@ -885,6 +885,9 @@ private fun findFileManagerPlusActivity(context: Context, intent: Intent): Compo
         ?.activityInfo
         ?.let { ComponentName(it.packageName, it.name) }
 
+/** A Home-tab category (genre tag or country) that the long-press dialog can remove. */
+private data class HomeCategoryToRemove(val name: String, val isCountry: Boolean)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
@@ -1039,7 +1042,7 @@ fun MainScreen(viewModel: MainViewModel) {
     var stationToFavorite by remember { mutableStateOf<Station?>(null) }
     var isDialogReady by remember { mutableStateOf(false) }
     var genreToAdd by remember { mutableStateOf<Tag?>(null) }
-    var genreToRemove by remember { mutableStateOf<String?>(null) }
+    var homeCategoryToRemove by remember { mutableStateOf<HomeCategoryToRemove?>(null) }
     var isGenreDialogReady by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
 
@@ -1106,8 +1109,8 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
 
-    LaunchedEffect(genreToAdd, genreToRemove) {
-        if (genreToAdd != null || genreToRemove != null) {
+    LaunchedEffect(genreToAdd, homeCategoryToRemove) {
+        if (genreToAdd != null || homeCategoryToRemove != null) {
             isGenreDialogReady = false
             try { cancelFocusRequester.requestFocus() } catch (_: Exception) {}
             delay(800)
@@ -1273,7 +1276,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                                 groups = genreGroups,
                                                 targetCategoryName = lastBrowsedCategory,
                                                 onGroupClick = { name ->
-                                                    if (genreToAdd == null && genreToRemove == null && stationToFavorite == null) {
+                                                    if (genreToAdd == null && homeCategoryToRemove == null && stationToFavorite == null) {
                                                         val group = genreGroups.find { it.genreName == name }
                                                         if (group?.isCountry == true) {
                                                             val country = countries.find { it.name == name }
@@ -1287,10 +1290,13 @@ fun MainScreen(viewModel: MainViewModel) {
                                                     }
                                                 },
                                                 onGroupLongClick = { name ->
+                                                    // Both kinds of Home tiles can be removed now; the
+                                                    // dialog remembers which collection to update.
                                                     val group = genreGroups.find { it.genreName == name }
-                                                    if (group?.isCountry == false) {
-                                                        genreToRemove = name
-                                                    }
+                                                    homeCategoryToRemove = HomeCategoryToRemove(
+                                                        name = name,
+                                                        isCountry = group?.isCountry == true
+                                                    )
                                                 }
                                             )
                                         }
@@ -1300,7 +1306,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                             StationGrid(
                                                 stations = stations,
                                                 viewModel = viewModel,
-                                                isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null,
+                                                isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null,
                                                 onLoadMore = if (hasMoreStations) { { viewModel.loadMoreStations() } } else null,
                                                 onLongClick = { stationToFavorite = it }
                                             )
@@ -1311,7 +1317,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                         StationGrid(
                                             stations = stations,
                                             viewModel = viewModel,
-                                            isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null,
+                                            isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null,
                                             onLoadMore = if (hasMoreStations) { { viewModel.loadMoreStations() } } else null,
                                             onLongClick = { stationToFavorite = it }
                                         )
@@ -1323,7 +1329,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                     StationGrid(
                                         stations = stations,
                                         viewModel = viewModel,
-                                        isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null,
+                                        isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null,
                                         onLoadMore = if (hasMoreStations) { { viewModel.loadMoreStations() } } else null,
                                         onLongClick = { stationToFavorite = it }
                                     )
@@ -1331,12 +1337,12 @@ fun MainScreen(viewModel: MainViewModel) {
                             }
                             NavigationItem.Recent -> {
                                 key("recent_stations") {
-                                    StationGrid(stations, viewModel, isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null) { stationToFavorite = it }
+                                    StationGrid(stations, viewModel, isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null) { stationToFavorite = it }
                                 }
                             }
                             NavigationItem.Favourites -> {
                                 key("favorite_stations") {
-                                    StationGrid(stations, viewModel, isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null) { stationToFavorite = it }
+                                    StationGrid(stations, viewModel, isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null) { stationToFavorite = it }
                                 }
                             }
                             NavigationItem.Search -> {
@@ -1345,13 +1351,13 @@ fun MainScreen(viewModel: MainViewModel) {
                                     onLongClick = { stationToFavorite = it },
                                     onTagGroupLongClick = { tagName ->
                                         if (visibleGenres.contains(tagName)) {
-                                            genreToRemove = tagName
+                                            homeCategoryToRemove = HomeCategoryToRemove(tagName, isCountry = false)
                                         } else {
                                             genreToAdd = tags.find { it.name.equals(tagName, ignoreCase = true) }
                                                 ?: Tag(name = tagName, stationcount = 0)
                                         }
                                     },
-                                    isGenreDialogOpen = genreToAdd != null || genreToRemove != null || stationToFavorite != null
+                                    isGenreDialogOpen = genreToAdd != null || homeCategoryToRemove != null || stationToFavorite != null
                                 )
                             }
                             NavigationItem.Genres -> {
@@ -1430,7 +1436,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                                     targetTagName = lastBrowsedCategory,
                                                     homeGenres = visibleGenres,
                                                     onTagClick = { 
-                                                        if (genreToAdd == null && genreToRemove == null && stationToFavorite == null) {
+                                                        if (genreToAdd == null && homeCategoryToRemove == null && stationToFavorite == null) {
                                                             viewModel.selectTag(it)
                                                         }
                                                     },
@@ -1446,7 +1452,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                         StationGrid(
                                             stations = stations,
                                             viewModel = viewModel,
-                                            isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null,
+                                            isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null,
                                             onLoadMore = if (hasMoreStations) { { viewModel.loadMoreStations() } } else null,
                                             onLongClick = { stationToFavorite = it }
                                         )
@@ -1467,7 +1473,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                         StationGrid(
                                             stations = stations,
                                             viewModel = viewModel,
-                                            isLongClickActive = stationToFavorite != null || genreToAdd != null || genreToRemove != null,
+                                            isLongClickActive = stationToFavorite != null || genreToAdd != null || homeCategoryToRemove != null,
                                             onLoadMore = if (hasMoreStations) { { viewModel.loadMoreStations() } } else null,
                                             onLongClick = { stationToFavorite = it }
                                         )
@@ -1918,10 +1924,10 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
 
-    genreToRemove?.let { genreName ->
+    homeCategoryToRemove?.let { category ->
         val removeFocusRequester = remember { FocusRequester() }
         val backFocusRequester = remember { FocusRequester() }
-        Dialog(onDismissRequest = { genreToRemove = null }) {
+        Dialog(onDismissRequest = { homeCategoryToRemove = null }) {
             Surface(
                 modifier = Modifier.width(420.dp),
                 shape = MaterialTheme.shapes.extraLarge,
@@ -1963,7 +1969,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = genreName.toTitleCase(),
+                        text = category.name.toTitleCase(),
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1974,7 +1980,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Button(
-                            onClick = { if (isGenreDialogReady) genreToRemove = null },
+                            onClick = { if (isGenreDialogReady) homeCategoryToRemove = null },
                             modifier = Modifier.weight(1f).focusRequester(backFocusRequester),
                             colors = androidx.tv.material3.ButtonDefaults.colors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -1986,8 +1992,12 @@ fun MainScreen(viewModel: MainViewModel) {
                         Button(
                             onClick = {
                                 if (isGenreDialogReady) {
-                                    viewModel.toggleGenreVisibility(genreName)
-                                    genreToRemove = null
+                                    if (category.isCountry) {
+                                        viewModel.toggleCountryVisibility(category.name)
+                                    } else {
+                                        viewModel.toggleGenreVisibility(category.name)
+                                    }
+                                    homeCategoryToRemove = null
                                 }
                             },
                             modifier = Modifier.weight(1f).focusRequester(removeFocusRequester),
@@ -2247,10 +2257,13 @@ fun SettingsScreen(
     // re-read when the in-app language changes.
     val settingsLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val visibleGenres by viewModel.visibleGenres.collectAsState()
+    val visibleCountries by viewModel.visibleCountries.collectAsState()
     val tags by viewModel.tags.collectAsState()
+    val countries by viewModel.countries.collectAsState()
     val filteredTags by viewModel.filteredTags.collectAsState()
     val tagSearchQuery by viewModel.tagSearchQuery.collectAsState()
     var localTagSearchQuery by remember { mutableStateOf(tagSearchQuery) }
+    var countrySearchQuery by remember { mutableStateOf("") }
     LaunchedEffect(tagSearchQuery) {
         if (tagSearchQuery != localTagSearchQuery) {
             localTagSearchQuery = tagSearchQuery
@@ -2369,6 +2382,70 @@ fun SettingsScreen(
                     )
                 }
                 
+            }
+        }
+        "HomeCountries" -> {
+            val filteredCountries = if (countrySearchQuery.isBlank()) {
+                countries.sortedBy { it.name.lowercase() }
+            } else {
+                countries.filter { it.name.contains(countrySearchQuery, ignoreCase = true) }
+                    .sortedBy { it.name.lowercase() }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 24.dp, bottom = 170.dp)
+            ) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { viewModel.setSettingsSubMenu(null) },
+                            modifier = Modifier.focusRequester(subMenuFocusRequester)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.content_desc_back))
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Text(stringResource(R.string.settings_home_countries), style = MaterialTheme.typography.headlineMedium)
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+
+                item {
+                    OutlinedTextField(
+                        value = countrySearchQuery,
+                        onValueChange = { countrySearchQuery = it },
+                        label = { Text(stringResource(R.string.search_countries_hint)) },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        singleLine = true,
+                        colors = TextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedLabelColor = readableAccent(),
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        )
+                    )
+                }
+
+                item {
+                    Text(stringResource(R.string.countries_section_header), style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
+                        color = readableAccent())
+                }
+
+                items(filteredCountries) { country ->
+                    ListItem(
+                        selected = false,
+                        onClick = { viewModel.toggleCountryVisibility(country.name) },
+                        headlineContent = { Text(country.name.toTitleCase()) },
+                        supportingContent = {
+                            Text(stringResource(R.string.count_stations_plain, country.stationcount))
+                        },
+                        trailingContent = {
+                            Checkbox(checked = visibleCountries.contains(country.name), onCheckedChange = null)
+                        }
+                    )
+                }
             }
         }
         "AutoUpdate" -> {
@@ -2644,6 +2721,17 @@ fun SettingsScreen(
                         headlineContent = { Text(stringResource(R.string.settings_home_curation)) },
                         supportingContent = { Text(stringResource(R.string.settings_home_curation_desc)) },
                         leadingContent = { Icon(Icons.Default.Category, contentDescription = null) },
+                        trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
+                    )
+                }
+
+                item {
+                    ListItem(
+                        selected = false,
+                        onClick = { viewModel.setSettingsSubMenu("HomeCountries") },
+                        headlineContent = { Text(stringResource(R.string.settings_home_countries)) },
+                        supportingContent = { Text(stringResource(R.string.settings_home_countries_desc)) },
+                        leadingContent = { Icon(Icons.Default.Public, contentDescription = null) },
                         trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
                     )
                 }

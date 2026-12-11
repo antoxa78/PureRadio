@@ -105,6 +105,7 @@
     <string name="genre_badge">GENRE</string>
     <string name="country_badge">COUNTRY</string>
     <string name="genres_section_header">GENRES</string>
+    <string name="countries_section_header">COUNTRIES</string>
     <string name="count_stations_plain">%1$d stations</string>
 
     <!-- Screensaver settings sub-menu -->
@@ -166,6 +167,9 @@
     <string name="interface_content_header">INTERFACE &amp; CONTENT</string>
     <string name="settings_home_curation">Home Screen Curation</string>
     <string name="settings_home_curation_desc">Choose which genres appear on your primary dashboard</string>
+    <string name="settings_home_countries">Home Tab Countries</string>
+    <string name="settings_home_countries_desc">Choose which countries appear on the Home tab</string>
+    <string name="search_countries_hint">Search countries</string>
 
     <!-- Load more -->
     <string name="loading_ellipsis">Loading…</string>

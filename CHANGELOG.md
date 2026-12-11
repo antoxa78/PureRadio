@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.4] - 2026-12-11
+
+### Added
+- **Country management for the Home tab**: countries restored from an old backup (for example Germany) can now be removed by long-pressing the country tile on Home, or via Settings › Home Screen Curation › Countries.
+
+### Fixed
+- Country tiles on Home previously had no removal action at all; only genres could be removed.
+
 ## [1.4.3] - 2026-12-11
 
 ### Fixed

@@ -97,6 +97,7 @@
     <string name="genre_badge">ЖАНР</string>
     <string name="country_badge">СТРАНА</string>
     <string name="genres_section_header">ЖАНРЫ</string>
+    <string name="countries_section_header">СТРАНЫ</string>
     <string name="count_stations_plain">%1$d станций</string>
 
     <string name="settings_activate_screensaver">Включить заставку</string>
@@ -152,6 +153,9 @@
     <string name="interface_content_header">ИНТЕРФЕЙС И КОНТЕНТ</string>
     <string name="settings_home_curation">Настройка главного экрана</string>
     <string name="settings_home_curation_desc">Выберите жанры, отображаемые на главной панели</string>
+    <string name="settings_home_countries">Страны на главной</string>
+    <string name="settings_home_countries_desc">Выберите страны, отображаемые на главной панели</string>
+    <string name="search_countries_hint">Поиск стран</string>
 
     <string name="loading_ellipsis">Загрузка…</string>
     <string name="load_more_stations">Загрузить ещё станции</string>
