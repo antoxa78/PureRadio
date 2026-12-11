@@ -1713,13 +1713,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         bitrates: Set<BitrateFilter>,
         hideBroken: Boolean
     ): GenreGroup {
+        // Home categories are displayed title-cased ("Disco"), while radio-browser's
+        // tagExact search is case-sensitive and its tags are lowercase. Sending the display
+        // name made filtered Home loads (bitrate filter active, or cache not ready yet)
+        // return zero stations for such categories. Resolve the canonical tag first; when
+        // the tag cache isn't loaded yet, lowercasing is the safe fallback.
+        val apiTag = _tags.value.firstOrNull { it.name.equals(genre, ignoreCase = true) }?.name
+            ?: genre.lowercase()
         var offset = 0
-        var allStations = repository.searchStations(tag = genre, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
+        var allStations = repository.searchStations(tag = apiTag, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
         var filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
         var pages = 1
         while (pages < maxHomeGroupPages && allStations.size >= 100 && filteredCount < 100) {
             offset += 100
-            val moreStations = repository.searchStations(tag = genre, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
+            val moreStations = repository.searchStations(tag = apiTag, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
             if (moreStations.isEmpty()) break
             allStations = (allStations + moreStations).distinctBy { it.stationUuid }
             filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
@@ -2097,16 +2104,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTag(tag: Tag?) {
-        val isNewTag = _selectedTag.value != tag
-        _selectedTag.value = tag
-        if (tag != null) {
-            _lastBrowsedCategory.value = tag.name
-        }
         if (tag == null) {
+            _selectedTag.value = null
             beginContentRequest()
             _isLoading.value = false
             return
         }
+        // Normalize the API-visible name: a Home tile or restored backup may carry the
+        // title-cased display name ("Disco"), but radio-browser's tagExact query is
+        // case-sensitive and its tags are lowercase.
+        val canonicalName = _tags.value.firstOrNull { it.name.equals(tag.name, ignoreCase = true) }?.name
+            ?: tag.name.lowercase()
+        val canonicalTag = tag.copy(name = canonicalName)
+        val isNewTag = _selectedTag.value?.name != canonicalName
+        _selectedTag.value = canonicalTag
+        _lastBrowsedCategory.value = canonicalName
         if (isNewTag) {
             _allStations.value = emptyList()
             _stations.value = emptyList()
@@ -2118,11 +2130,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoading.value = true
             try {
                 val isFlacFilter = _selectedBitrates.value.contains(BitrateFilter.FLAC)
-                val stations = repository.searchStations(tag = tag.name, tagExact = true, limit = 100, hideBroken = _hideBrokenStations.value)
+                val stations = repository.searchStations(tag = canonicalName, tagExact = true, limit = 100, hideBroken = _hideBrokenStations.value)
                 if (!isCurrentContentRequest(requestId)) return@launch
                 _hasMoreStations.value = stations.size >= 100
                 if (isFlacFilter) {
-                    val flacStations = repository.searchStations(tag = "flac", query = tag.name, limit = 100, hideBroken = _hideBrokenStations.value)
+                    val flacStations = repository.searchStations(tag = "flac", query = canonicalName, limit = 100, hideBroken = _hideBrokenStations.value)
                     if (!isCurrentContentRequest(requestId)) return@launch
                     updateStations((stations + flacStations).distinctBy { it.stationUuid })
                 } else {

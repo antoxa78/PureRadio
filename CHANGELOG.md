@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.5] - 2026-12-11
+
+### Fixed
+- **Home genre counts when a bitrate filter is active**: genre tiles whose stored name was title-cased (for example “Disco”) were sent to Radio Browser's case-sensitive `tagExact` search as-is, so categories such as Disco returned zero or too few stations when Low/High/FLAC was enabled. The canonical lowercase tag is now used for API queries, and opening such a Home genre tile also works again.
+
 ## [1.4.4] - 2026-12-11
 
 ### Added

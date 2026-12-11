@@ -1283,7 +1283,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                                                 ?: Country(name = name, iso_3166_1 = "", stationcount = 0)
                                                             viewModel.selectCountry(country)
                                                         } else {
-                                                            val tag = tags.find { it.name == name }
+                                                            val tag = tags.find { it.name.equals(name, ignoreCase = true) }
                                                                 ?: Tag(name = name, stationcount = group?.totalStations ?: 0)
                                                             viewModel.selectTag(tag)
                                                         }
