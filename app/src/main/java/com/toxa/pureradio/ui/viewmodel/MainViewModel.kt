@@ -1704,9 +1704,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Fetches stations for one Home genre category. Paginates only enough to reach a
-     * meaningful filtered count (capped by [maxHomeGroupPages]) instead of scanning the
-     * whole category, which is many API calls for large genres.
+     * Fetches stations for one Home genre category. Fetches a stable sample instead of
+     * scanning the whole category. When any bitrate filter is active, all available pages
+     * (capped by [maxHomeGroupPages]) are checked rather than stopping early once enough
+     * match; that early stop made which stations were sampled depend on the active filters,
+     * which could lower a category's shown count when adding a filter. With no bitrate
+     * filter only the first page is needed. API calls are always bounded.
      */
     private suspend fun fetchHomeGenreGroup(
         genre: String,
@@ -1724,7 +1727,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var allStations = repository.searchStations(tag = apiTag, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
         var filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
         var pages = 1
-        while (pages < maxHomeGroupPages && allStations.size >= 100 && filteredCount < 100) {
+        while (pages < maxHomeGroupPages && allStations.size >= 100 &&
+            (bitrates.isNotEmpty() || filteredCount < 100)) {
             offset += 100
             val moreStations = repository.searchStations(tag = apiTag, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
             if (moreStations.isEmpty()) break
@@ -1767,7 +1771,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var allStations = searchCountryStations(country, null, offset = offset, hideBroken = hideBroken)
         var filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
         var pages = 1
-        while (pages < maxHomeGroupPages && allStations.size >= 100 && filteredCount < 100) {
+        while (pages < maxHomeGroupPages && allStations.size >= 100 &&
+            (bitrates.isNotEmpty() || filteredCount < 100)) {
             offset += 100
             val moreStations = searchCountryStations(country, null, offset = offset, hideBroken = hideBroken)
             if (moreStations.isEmpty()) break

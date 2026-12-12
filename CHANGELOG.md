@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.6] - 2026-12-12
+
+### Fixed
+- **Home tile counts when adding bitrate filters**: filtered Home genre and country tiles could show a lower count after adding a filter because pagination stopped as soon as enough stations matched the active filters, changing which stations were checked. When any bitrate filter is active, a stable, filter-independent sample (up to two pages per category) is checked; applies to all Home groups. Adding a filter no longer reduces which stations are sampled.
+
 ## [1.4.5] - 2026-12-11
 
 ### Fixed
