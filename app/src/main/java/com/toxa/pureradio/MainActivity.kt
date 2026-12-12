@@ -32,7 +32,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -74,6 +73,8 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -113,7 +114,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -122,18 +123,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -142,6 +140,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import com.toxa.pureradio.BuildConfig
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Button
@@ -149,6 +148,7 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.Checkbox
 import androidx.tv.material3.DrawerValue
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.FilterChip
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
@@ -165,7 +165,6 @@ import coil.compose.AsyncImage
 import com.toxa.pureradio.R
 import com.toxa.pureradio.data.model.Station
 import com.toxa.pureradio.network.Country
-import com.toxa.pureradio.network.ServerStats
 import com.toxa.pureradio.network.Tag
 import com.toxa.pureradio.ui.theme.PureRadioTheme
 import com.toxa.pureradio.ui.viewmodel.AppLanguage
@@ -1043,6 +1042,7 @@ fun MainScreen(viewModel: MainViewModel) {
     var isDialogReady by remember { mutableStateOf(false) }
     var genreToAdd by remember { mutableStateOf<Tag?>(null) }
     var homeCategoryToRemove by remember { mutableStateOf<HomeCategoryToRemove?>(null) }
+    var lastHomeTileKey by rememberSaveable { mutableStateOf<String?>(null) }
     var isGenreDialogReady by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
 
@@ -1244,7 +1244,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         )
                         if (showCount) {
                             Text(
-                                text = stringResource(R.string.count_stations_plain, stations.size),
+                                text = stationCountLabel(stations.size),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1273,29 +1273,29 @@ fun MainScreen(viewModel: MainViewModel) {
                                     if (selectedTag == null && selectedCountry == null) {
                                         key("home_groups") {
                                             GenreGroupGrid(
-                                                groups = genreGroups,
-                                                targetCategoryName = lastBrowsedCategory,
-                                                onGroupClick = { name ->
-                                                    if (genreToAdd == null && homeCategoryToRemove == null && stationToFavorite == null) {
-                                                        val group = genreGroups.find { it.genreName == name }
-                                                        if (group?.isCountry == true) {
-                                                            val country = countries.find { it.name == name }
-                                                                ?: Country(name = name, iso_3166_1 = "", stationcount = 0)
+                                                 groups = genreGroups,
+                                                 targetCategoryName = lastBrowsedCategory,
+                                                 targetTileKey = lastHomeTileKey,
+                                                 showCategoryKind = true,
+                                                 onGroupClick = { group ->
+                                                     if (genreToAdd == null && homeCategoryToRemove == null && stationToFavorite == null) {
+                                                         lastHomeTileKey = group.tileKey
+                                                         val name = group.genreName
+                                                         if (group.isCountry) {
+                                                             val country = countries.find { it.name.equals(name, ignoreCase = true) }
+                                                                 ?: Country(name = name, iso_3166_1 = "", stationcount = group.totalStations)
                                                             viewModel.selectCountry(country)
                                                         } else {
                                                             val tag = tags.find { it.name.equals(name, ignoreCase = true) }
-                                                                ?: Tag(name = name, stationcount = group?.totalStations ?: 0)
+                                                                 ?: Tag(name = name, stationcount = group.totalStations)
                                                             viewModel.selectTag(tag)
                                                         }
                                                     }
                                                 },
-                                                onGroupLongClick = { name ->
-                                                    // Both kinds of Home tiles can be removed now; the
-                                                    // dialog remembers which collection to update.
-                                                    val group = genreGroups.find { it.genreName == name }
-                                                    homeCategoryToRemove = HomeCategoryToRemove(
-                                                        name = name,
-                                                        isCountry = group?.isCountry == true
+                                                 onGroupLongClick = { group ->
+                                                     homeCategoryToRemove = HomeCategoryToRemove(
+                                                         name = group.genreName,
+                                                         isCountry = group.isCountry
                                                     )
                                                 }
                                             )
@@ -1969,7 +1969,8 @@ fun MainScreen(viewModel: MainViewModel) {
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = category.name.toTitleCase(),
+                        text = stringResource(if (category.isCountry) R.string.country_badge else R.string.genre_badge) +
+                            " · " + category.name.toTitleCase(),
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2210,13 +2211,13 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@kotlin.OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun BitrateFilters(
     selectedBitrates: Set<BitrateFilter>,
     onToggleFilter: (BitrateFilter) -> Unit
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.bitrate_filter_label), style = MaterialTheme.typography.labelLarge)
         BitrateFilter.entries.forEach { filter ->
             val label = when (filter) {
@@ -2225,21 +2226,18 @@ fun BitrateFilters(
                 BitrateFilter.FLAC -> stringResource(R.string.bitrate_flac)
             }
             val isSelected = selectedBitrates.contains(filter)
-            Button(
+            FilterChip(
+                selected = isSelected,
                 onClick = { onToggleFilter(filter) },
-                modifier = Modifier.padding(horizontal = 4.dp),
-                scale = if (isSelected) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1.1f) else androidx.tv.material3.ButtonDefaults.scale(),
-                colors = if (isSelected) {
-                    androidx.tv.material3.ButtonDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                leadingIcon = {
+                    Icon(
+                        if (isSelected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
                     )
-                } else {
-                    androidx.tv.material3.ButtonDefaults.colors()
-                }
-            ) {
-                Text(label)
-            }
+                },
+                content = { Text(label, maxLines = 1) }
+            )
         }
     }
 }
@@ -2258,7 +2256,6 @@ fun SettingsScreen(
     val settingsLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val visibleGenres by viewModel.visibleGenres.collectAsState()
     val visibleCountries by viewModel.visibleCountries.collectAsState()
-    val tags by viewModel.tags.collectAsState()
     val countries by viewModel.countries.collectAsState()
     val filteredTags by viewModel.filteredTags.collectAsState()
     val tagSearchQuery by viewModel.tagSearchQuery.collectAsState()
@@ -2374,7 +2371,7 @@ fun SettingsScreen(
                             Text(tag.name.toTitleCase())
                         },
                         supportingContent = {
-                            Text(stringResource(R.string.count_stations_plain, tag.stationcount))
+                            Text(stationCountLabel(tag.stationcount))
                         },
                         trailingContent = {
                             Checkbox(checked = visibleGenres.contains(tag.name), onCheckedChange = null)
@@ -2439,7 +2436,7 @@ fun SettingsScreen(
                         onClick = { viewModel.toggleCountryVisibility(country.name) },
                         headlineContent = { Text(country.name.toTitleCase()) },
                         supportingContent = {
-                            Text(stringResource(R.string.count_stations_plain, country.stationcount))
+                            Text(stationCountLabel(country.stationcount))
                         },
                         trailingContent = {
                             Checkbox(checked = visibleCountries.contains(country.name), onCheckedChange = null)
@@ -2988,23 +2985,12 @@ fun SearchScreen(
     val visibleGenres by viewModel.visibleGenres.collectAsState()
     val selectedBitrates by viewModel.selectedBitrates.collectAsState()
     val hasMoreStations by viewModel.hasMoreStations.collectAsState()
-    val searchFocusTrigger by viewModel.searchFocusTrigger.collectAsState()
-    val searchFieldFocusRequester = remember { FocusRequester() }
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val searchTriggered = remember { mutableIntStateOf(0) }
-    var localSearchQuery by remember { mutableStateOf(searchQuery) }
-    var isSearchFieldFocused by remember { mutableStateOf(false) }
 
     val prevSelectedSearchTag = remember { mutableStateOf(selectedSearchTag) }
     val isReturning = selectedSearchTag == null && prevSelectedSearchTag.value != null
     LaunchedEffect(selectedSearchTag) {
         prevSelectedSearchTag.value = selectedSearchTag
-    }
-
-    LaunchedEffect(searchQuery) {
-        if (searchQuery != localSearchQuery) {
-            localSearchQuery = searchQuery
-        }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 32.dp)) {
@@ -3013,20 +2999,17 @@ fun SearchScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlinedTextField(
-                value = localSearchQuery,
-                onValueChange = { viewModel.onSearchQueryChange(it); localSearchQuery = it },
+                value = searchQuery,
+                onValueChange = viewModel::onSearchQueryChange,
                 label = { Text(stringResource(R.string.search_stations_hint)) },
                 modifier = Modifier
                     .weight(1f)
-                    .padding(bottom = 16.dp)
-                    .focusRequester(searchFieldFocusRequester)
-                    .onFocusChanged { isSearchFieldFocused = it.isFocused },
+                    .padding(bottom = 16.dp),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
                     onSearch = {
-                        searchTriggered.intValue++
-                        viewModel.addToRecentSearches(localSearchQuery)
+                        viewModel.addToRecentSearches(searchQuery)
                         keyboardController?.hide()
                     }
                 ),
@@ -3073,7 +3056,7 @@ fun SearchScreen(
         Spacer(modifier = Modifier.height(8.dp))
         
         Box(modifier = Modifier.weight(1f)) {
-            if (stations.isEmpty() && localSearchQuery.isEmpty() && tagSearchGroups.isEmpty()) {
+            if (stations.isEmpty() && searchQuery.isEmpty() && tagSearchGroups.isEmpty()) {
                 if (recentSearches.isNotEmpty()) {
                     Column {
                         Row(
@@ -3101,7 +3084,6 @@ fun SearchScreen(
                             items(recentSearches) { query ->
                                 Button(
                                     onClick = { 
-                                        searchTriggered.intValue++
                                         viewModel.onSearchQueryChange(query) 
                                         keyboardController?.hide()
                                     },
@@ -3135,13 +3117,13 @@ fun SearchScreen(
                             autoFocus = isReturning,
                             targetCategoryName = lastBrowsedCategory,
                             homeGenres = visibleGenres,
-                            onGroupClick = { tagName ->
+                            onGroupClick = { group ->
                                 if (!isGenreDialogOpen) {
-                                    viewModel.selectSearchTag(tagName)
+                                    viewModel.selectSearchTag(group.genreName)
                                 }
                             },
-                            onGroupLongClick = { tagName ->
-                                onTagGroupLongClick?.invoke(tagName)
+                            onGroupLongClick = { group ->
+                                onTagGroupLongClick?.invoke(group.genreName)
                             }
                         )
                     }
@@ -3158,7 +3140,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = stringResource(R.string.stations_count, stations.size),
+                                text = "(${stationCountLabel(stations.size)})",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -3180,22 +3162,31 @@ fun SearchScreen(
     }
 }
 
+private val GenreGroup.tileKey: String
+    get() = (if (isCountry) "country:" else "genre:") + genreName
+
+@Composable
+private fun stationCountLabel(count: Int): String =
+    pluralStringResource(R.plurals.station_count, count, count)
+
 @Composable
 fun GenreGroupGrid(
     groups: List<GenreGroup>,
     autoFocus: Boolean = true,
     targetCategoryName: String? = null,
+    targetTileKey: String? = null,
+    showCategoryKind: Boolean = false,
     homeGenres: Set<String> = emptySet(),
-    onGroupClick: (String) -> Unit,
-    onGroupLongClick: ((String) -> Unit)? = null
+    onGroupClick: (GenreGroup) -> Unit,
+    onGroupLongClick: ((GenreGroup) -> Unit)? = null
 ) {
     val focusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
-    val targetIndex = remember(groups, targetCategoryName) {
-        if (!targetCategoryName.isNullOrEmpty()) {
-            val idx = groups.indexOfFirst { it.genreName.equals(targetCategoryName, ignoreCase = true) }
-            if (idx >= 0) idx else 0
-        } else 0
+    val targetIndex = remember(groups, targetCategoryName, targetTileKey) {
+        val exact = groups.indexOfFirst { it.tileKey == targetTileKey }
+        if (exact >= 0) exact else groups.indexOfFirst {
+            it.genreName.equals(targetCategoryName, ignoreCase = true)
+        }.coerceAtLeast(0)
     }
 
     LaunchedEffect(autoFocus, groups.isNotEmpty(), targetIndex) {
@@ -3218,12 +3209,13 @@ fun GenreGroupGrid(
         ) {
             // A genre and a country can share a name, so the kind is part of the key;
             // Compose crashes on duplicate keys.
-            itemsIndexed(groups, key = { _, group -> (if (group.isCountry) "country:" else "genre:") + group.genreName }) { index, group ->
+            itemsIndexed(groups, key = { _, group -> group.tileKey }) { index, group ->
                 GenreGroupCard(
-                    group = group.copy(genreName = group.genreName.toTitleCase()),
+                    group = group,
+                    showCategoryKind = showCategoryKind,
                     onHome = group.genreName in homeGenres,
-                    onClick = { onGroupClick(group.genreName) },
-                    onLongClick = if (onGroupLongClick != null) { { onGroupLongClick(group.genreName) } } else null,
+                    onClick = { onGroupClick(group) },
+                    onLongClick = if (onGroupLongClick != null) { { onGroupLongClick(group) } } else null,
                     modifier = if (index == targetIndex) Modifier.focusRequester(focusRequester) else Modifier
                 )
             }
@@ -3233,7 +3225,10 @@ fun GenreGroupGrid(
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun GenreGroupCard(group: GenreGroup, onHome: Boolean = false, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+fun GenreGroupCard(group: GenreGroup, showCategoryKind: Boolean, onHome: Boolean = false, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+    val title = group.genreName.toTitleCase()
+    val color = remember(title) { getGenreColor(title) }
+    val imageUrl = remember(title) { getGenreImageUrl(title) }
     Card(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -3243,14 +3238,14 @@ fun GenreGroupCard(group: GenreGroup, onHome: Boolean = false, onClick: () -> Un
         scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1.1f),
         glow = androidx.tv.material3.CardDefaults.glow(
             focusedGlow = androidx.tv.material3.Glow(
-                elevationColor = getGenreColor(group.genreName).copy(alpha = 0.5f),
+                elevationColor = color.copy(alpha = 0.5f),
                 elevation = 12.dp
             )
         )
     ) {
-        Box(modifier = Modifier.fillMaxSize().background(getGenreColor(group.genreName))) {
+        Box(modifier = Modifier.fillMaxSize().background(color)) {
             AsyncImage(
-                model = getGenreImageUrl(group.genreName),
+                model = imageUrl,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -3278,6 +3273,14 @@ fun GenreGroupCard(group: GenreGroup, onHome: Boolean = false, onClick: () -> Un
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (showCategoryKind) {
+                    Text(
+                        stringResource(if (group.isCountry) R.string.country_badge else R.string.genre_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
                 // Title uses the space left over after the count chip, so a long name that
                 // wraps to more rows shrinks the title area instead of pushing the station
                 // count chip out of the tile (which got clipped at the card edge).
@@ -3286,20 +3289,20 @@ fun GenreGroupCard(group: GenreGroup, onHome: Boolean = false, onClick: () -> Un
                     contentAlignment = Alignment.Center
                 ) {
                     GenreTitleText(
-                        text = group.genreName,
+                        text = title,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                val countText = "${group.filteredCount} / ${group.totalStations}"
+                val countText = "${group.filteredCount ?: "…"} / ${group.totalStations}"
                 Surface(
                     shape = MaterialTheme.shapes.extraSmall,
-                    colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.2f))
+                    colors = SurfaceDefaults.colors(containerColor = Color.Black.copy(alpha = 0.65f))
                 ) {
                     Text(
                         text = countText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         maxLines = 2,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -3840,7 +3843,7 @@ fun TagGrid(
                                 colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.2f))
                             ) {
                                 Text(
-                                    text = stringResource(R.string.count_stations_plain, tag.stationcount),
+                                    text = stationCountLabel(tag.stationcount),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -3941,7 +3944,7 @@ fun CountryGrid(
                                 colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.2f))
                             ) {
                                 Text(
-                                    text = stringResource(R.string.count_stations_plain, country.stationcount),
+                                    text = stationCountLabel(country.stationcount),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -4112,35 +4115,8 @@ fun StationCard(
 @OptIn(ExperimentalTvMaterial3Api::class, UnstableApi::class)
 @Composable
 fun Screensaver(viewModel: MainViewModel) {
-    val currentStation by viewModel.currentStation.collectAsState()
-    val isPlaying by viewModel.isPlaying.collectAsState()
-    val playbackTime by viewModel.playbackTime.collectAsState()
     val screensaverMode by viewModel.screensaverMode.collectAsState()
-    val audioFormat by viewModel.audioFormat.collectAsState()
-    val mediaMetadata by viewModel.mediaMetadata.collectAsState()
     val focusRequester = remember { FocusRequester() }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "BouncingTransition")
-    
-    val xOffset by infiniteTransition.animateFloat(
-        initialValue = -0.2f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 15000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "xOffset"
-    )
-    
-    val yOffset by infiniteTransition.animateFloat(
-        initialValue = -0.2f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "yOffset"
-    )
 
     LaunchedEffect(Unit) {
         try { focusRequester.requestFocus() } catch (_: Exception) {}
@@ -4158,6 +4134,24 @@ fun Screensaver(viewModel: MainViewModel) {
         colors = SurfaceDefaults.colors(containerColor = Color.Black)
     ) {
         if (screensaverMode == com.toxa.pureradio.ui.viewmodel.ScreensaverMode.StationInfo) {
+            val currentStation by viewModel.currentStation.collectAsState()
+            val isPlaying by viewModel.isPlaying.collectAsState()
+            val playbackTime by viewModel.playbackTime.collectAsState()
+            val audioFormat by viewModel.audioFormat.collectAsState()
+            val mediaMetadata by viewModel.mediaMetadata.collectAsState()
+            val transition = rememberInfiniteTransition(label = "BouncingTransition")
+            val xOffset by transition.animateFloat(
+                initialValue = -80f,
+                targetValue = 80f,
+                animationSpec = infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Reverse),
+                label = "xOffset"
+            )
+            val yOffset by transition.animateFloat(
+                initialValue = -40f,
+                targetValue = 40f,
+                animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Reverse),
+                label = "yOffset"
+            )
             Box(
                 modifier = Modifier.fillMaxSize(), 
                 contentAlignment = Alignment.Center
@@ -4166,10 +4160,7 @@ fun Screensaver(viewModel: MainViewModel) {
                     modifier = Modifier
                         .fillMaxWidth(0.8f)
                         .align(Alignment.Center)
-                        .offset(
-                            x = (xOffset * 400).dp,
-                            y = (yOffset * 200).dp
-                        ),
+                        .offset { IntOffset(xOffset.dp.roundToPx(), yOffset.dp.roundToPx()) },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     currentStation?.let { station ->
@@ -4704,7 +4695,10 @@ fun LiveBadge() {
 @Composable
 fun WaveformAnalyzer(isPlaying: Boolean, modifier: Modifier = Modifier) {
     val accent = readableAccent()
-    val infiniteTransition = rememberInfiniteTransition(label = "WaveformTransition")
+    val barBrush = remember(accent) {
+        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.4f)))
+    }
+    val transition = if (isPlaying) rememberInfiniteTransition(label = "WaveformTransition") else null
     val barCount = 40
     
     Row(
@@ -4719,19 +4713,16 @@ fun WaveformAnalyzer(isPlaying: Boolean, modifier: Modifier = Modifier) {
             val centerWeight = 1f - (distanceFromCenter / (barCount / 2))
             
             val duration = remember { (500..1200).random() }
-            val delay = remember { (i * 35) % 800 }
-            
-            val heightScale by infiniteTransition.animateFloat(
-                initialValue = 0.1f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(duration, delay, easing = FastOutLinearInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "WaveHeight_$i"
-            )
-            
-            val finalHeight = if (isPlaying) {
+            val finalHeight = if (transition != null) {
+                val heightScale by transition.animateFloat(
+                    initialValue = 0.1f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(duration, (i * 35) % 800, easing = FastOutLinearInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "WaveHeight_$i"
+                )
                 (0.1f + 0.9f * heightScale) * (0.2f + 0.8f * centerWeight)
             } else {
                 0.05f
@@ -4741,15 +4732,7 @@ fun WaveformAnalyzer(isPlaying: Boolean, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(finalHeight)
-                    .background(
-                        brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                            colors = listOf(
-                                accent,
-                                accent.copy(alpha = 0.4f)
-                            )
-                        ),
-                        shape = RoundedCornerShape(1.dp)
-                    )
+                    .background(barBrush, RoundedCornerShape(1.dp))
             )
         }
     }

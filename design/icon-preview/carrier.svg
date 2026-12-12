@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Carrier: a broadcast P on cobalt">
+  <defs>
+    <linearGradient id="blue" x2=".85" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#295dee"/><stop offset="1" stop-color="#10288d"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" fill="url(#blue)"/>
+  <path fill="#f4f8ff" fill-rule="evenodd" d="M31 83V53c0-13 10-23 23-23s23 10 23 23-10 23-23 23h-9l-14 7zm14-21h9a9 9 0 1 0-9-9v9z"/>
+  <path fill="none" stroke="#84e7ff" stroke-width="5" stroke-linecap="round" d="M56 20a33 33 0 0 1 30 29"/>
+  <circle cx="54" cy="53" r="3.4" fill="#84e7ff"/>
+</svg>

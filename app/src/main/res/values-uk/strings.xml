@@ -41,7 +41,6 @@
     <string name="search_loading">Пошук...</string>
     <string name="search_empty_hint">Введіть пошуковий запит</string>
     <string name="search_tag_filter_hint">Знайдено %1$d станцій — виберіть тег для фільтрації</string>
-    <string name="stations_count">(%1$d станцій)</string>
     <string name="settings_quit_confirmation_desc">Запитувати підтвердження перед виходом</string>
     <string name="settings_auto_reconnect_desc">Намагатися перепідключитися при розриві потоку</string>
     <string name="settings_extra_buffering_desc">Збільшити розмір буфера (збільшує час запуску)</string>
@@ -89,7 +88,7 @@
     <string name="restore_confirm_title">Ви впевнені?</string>
     <string name="restore_confirm_message">Це видалить усі ваші обрані станції та категорії головного екрана та замінить їх даними з файлу.</string>
 
-    <string name="bitrate_filter_label">Фільтр за бітрейтом: </string>
+    <string name="bitrate_filter_label">Бітрейт</string>
     <string name="bitrate_low">Низький (&lt;192)</string>
     <string name="bitrate_high">Високий (&gt;=192)</string>
     <string name="bitrate_flac">FLAC</string>
@@ -98,7 +97,12 @@
     <string name="country_badge">КРАЇНА</string>
     <string name="genres_section_header">ЖАНРИ</string>
     <string name="countries_section_header">КРАЇНИ</string>
-    <string name="count_stations_plain">%1$d станцій</string>
+    <plurals name="station_count">
+        <item quantity="one">%1$d станція</item>
+        <item quantity="few">%1$d станції</item>
+        <item quantity="many">%1$d станцій</item>
+        <item quantity="other">%1$d станції</item>
+    </plurals>
 
     <string name="settings_activate_screensaver">Увімкнути заставку</string>
     <string name="settings_activate_screensaver_desc">Автоматично вмикати під час відтворення музики</string>
@@ -150,7 +154,6 @@
     <string name="last_synced_format">Синхронізовано: %1$s • Станцій доступно: %2$s</string>
     <string name="last_synced_never">Ніколи</string>
 
-    <string name="interface_content_header">ІНТЕРФЕЙС І КОНТЕНТ</string>
     <string name="settings_home_curation">Налаштування головного екрана</string>
     <string name="settings_home_curation_desc">Виберіть жанри, які відображаються на головній панелі</string>
     <string name="settings_home_countries">Країни на головній</string>

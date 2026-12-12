@@ -41,7 +41,6 @@
     <string name="search_loading">Searching...</string>
     <string name="search_empty_hint">Enter search query</string>
     <string name="search_tag_filter_hint">Found %1$d stations — select a tag to filter</string>
-    <string name="stations_count">(%1$d stations)</string>
     <string name="settings_quit_confirmation_desc">Ask before exiting the application</string>
     <string name="settings_auto_reconnect_desc">Attempt to reconnect if the stream is interrupted</string>
     <string name="settings_extra_buffering_desc">Increase buffer size for unstable connections (increases start time)</string>
@@ -96,7 +95,7 @@
     <string name="restore_confirm_message">This will delete all your current favourites and home-screen categories and replace them with the ones from the file.</string>
 
     <!-- Bitrate filter -->
-    <string name="bitrate_filter_label">Filter Stations By Bitrate: </string>
+    <string name="bitrate_filter_label">Bitrate</string>
     <string name="bitrate_low">Low (&lt;192)</string>
     <string name="bitrate_high">High (&gt;=192)</string>
     <string name="bitrate_flac">FLAC</string>
@@ -106,7 +105,10 @@
     <string name="country_badge">COUNTRY</string>
     <string name="genres_section_header">GENRES</string>
     <string name="countries_section_header">COUNTRIES</string>
-    <string name="count_stations_plain">%1$d stations</string>
+    <plurals name="station_count">
+        <item quantity="one">%1$d station</item>
+        <item quantity="other">%1$d stations</item>
+    </plurals>
 
     <!-- Screensaver settings sub-menu -->
     <string name="settings_activate_screensaver">Activate Screensaver</string>
@@ -164,7 +166,6 @@
     <string name="last_synced_never">Never</string>
 
     <!-- Settings: interface & content -->
-    <string name="interface_content_header">INTERFACE &amp; CONTENT</string>
     <string name="settings_home_curation">Home Screen Curation</string>
     <string name="settings_home_curation_desc">Choose which genres appear on your primary dashboard</string>
     <string name="settings_home_countries">Home Tab Countries</string>

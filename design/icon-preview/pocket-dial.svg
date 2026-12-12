@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Pocket Dial: a cream portable radio on deep teal">
+  <rect width="108" height="108" fill="#104746"/>
+  <path d="M32 40l38-17" stroke="#f3cc8b" stroke-width="4" stroke-linecap="round"/>
+  <rect x="21" y="37" width="66" height="44" rx="9" fill="#ffebbc"/>
+  <rect x="28" y="44" width="52" height="10" rx="3" fill="#226461"/>
+  <path d="M37 48v4m6-4v4m6-4v4m17-4v4m6-4v4" stroke="#9fccc0" stroke-width="1.8"/>
+  <path d="M57 43v12" stroke="#ff6947" stroke-width="4"/>
+  <path d="M32 62h21m-21 6h21m-21 6h21" stroke="#226461" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="70" cy="67" r="8.5" fill="#e95a39"/>
+  <path d="M70 67l3.4-3.4" stroke="#fff1d7" stroke-width="2.3" stroke-linecap="round"/>
+</svg>

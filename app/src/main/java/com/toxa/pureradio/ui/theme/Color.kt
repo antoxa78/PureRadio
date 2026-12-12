@@ -8,7 +8,6 @@ val SurfaceGrey = Color(0xFF1F242E)
 
 // Radio Retro Palette
 val Amber = Color(0xFFFFB300)
-val DarkAmber = Color(0xFFFFA000)
 val RetroGold = Color(0xFFFBC02D)
 
 val WoodBrown = Color(0xFF5D4037)

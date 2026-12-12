@@ -35,7 +35,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -54,8 +53,9 @@ data class GenreGroup(
     val genreName: String,
     val stations: List<Station>,
     val totalStations: Int = 0,
-    val filteredCount: Int = 0,
-    val isCountry: Boolean = false
+    val filteredCount: Int? = 0,
+    val isCountry: Boolean = false,
+    val sampleLoaded: Boolean = true
 )
 
 /** Home-screen categories (genre/country sections shown on the Home tab), if a backup contained any. */
@@ -190,18 +190,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tagSearchQuery = MutableStateFlow("")
     val tagSearchQuery: StateFlow<String> = _tagSearchQuery
 
-    val filteredTags: StateFlow<List<Tag>> = combine(_tags, _tagSearchQuery, _genreSortMode, _selectedBitrates, _minTagFilter) { tags, query, mode, bitrates, minFilter ->
-        val sorted = when (mode) {
-            GenreSortMode.Name -> tags.sortedBy { it.name.lowercase() }
-            GenreSortMode.Count -> tags.sortedByDescending { it.stationcount }
+    val filteredTags: StateFlow<List<Tag>> = combine(_tags, _tagSearchQuery, _genreSortMode, _minTagFilter) { tags, query, mode, minFilter ->
+        val matchAllNames = query.isBlank()
+        val matching = tags.filter { tag ->
+            (!minFilter || tag.stationcount >= 101) && (matchAllNames || tag.name.contains(query, ignoreCase = true))
         }
-        val filteredByQuery = if (query.isBlank()) sorted
-        else sorted.filter { it.name.contains(query, ignoreCase = true) }
-        
-        val filteredByMin = if (minFilter) filteredByQuery.filter { it.stationcount >= 101 }
-        else filteredByQuery
-
-        filteredByMin
+        when (mode) {
+            GenreSortMode.Name -> matching.sortedBy { it.name.lowercase() }
+            GenreSortMode.Count -> matching.sortedByDescending { it.stationcount }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _favorites = MutableStateFlow<Set<String>>(loadFavoritesFromPrefs())
@@ -210,7 +207,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _favoriteStations = MutableStateFlow<List<Station>>(loadFavoriteStationsFromPrefs())
 
     private val _recentStations = MutableStateFlow<List<Station>>(loadRecentsFromPrefs())
-    val recentStations: StateFlow<List<Station>> = _recentStations
 
     private val _visibleGenres = MutableStateFlow<Set<String>>(loadVisibleGenres())
     val visibleGenres: StateFlow<Set<String>> = _visibleGenres
@@ -319,8 +315,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: kotlinx.coroutines.Job? = null
     private var contentRequestId = 0L
 
-    // Maximum API pages fetched per Home category when a bitrate filter is active.
-    private val maxHomeGroupPages = 2
+    private val homeSampleSize = 200
+    private var homeGroupJob: kotlinx.coroutines.Job? = null
 
     // How many per-category Home requests are allowed in-flight at once, to avoid
     // tripping radio-browser rate limiting when many categories are selected.
@@ -328,6 +324,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun beginContentRequest(): Long {
         contentRequestId++
+        homeGroupJob?.cancel()
+        homeGroupJob = null
         return contentRequestId
     }
 
@@ -337,7 +335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // NOTE: the ViewModel's start-up work lives in the single `init` block at the very END of
     // this class. Kotlin runs property initializers and init blocks in textual order, so an
     // init placed up here would run while properties declared further down (e.g.
-    // _searchFocusTrigger, loadingMoreStations, playerListener) are still null — which crashed
+    // playerListener) are still uninitialized — which crashed
     // the app on launch when the start-up category was set to Search.
 
     /**
@@ -1067,7 +1065,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // De-duplicated because the UI grids key their items by these values and
                 // Compose crashes on duplicate keys.
                 _tags.value = repository.getTags(limit = 500).distinctBy { it.name }
+                refreshHomeCounts()
                 _countries.value = repository.getCountries().distinctBy { it.iso_3166_1 to it.name }
+                refreshHomeCounts()
             } catch (e: Exception) {
                 _error.value = "Failed to update database"
             } finally {
@@ -1269,10 +1269,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _error.value = null
     }
 
-    fun clearInfoMessage() {
-        _infoMessage.value = null
-    }
-
     fun setSuccess(message: String) {
         _successMessage.value = message
     }
@@ -1378,7 +1374,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _allStations.value = emptyList()
                     _stations.value = emptyList()
                 }
-                _searchFocusTrigger.value++
             }
             else -> {
                 _allStations.value = emptyList()
@@ -1413,12 +1408,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _selectedBitrates.value = current
         saveBitrateFilters(current)
+        _tagSearchGroups.value = _tagSearchGroups.value.map { group ->
+            group.copy(filteredCount = group.stations.count { matchesBitrateFilter(it, current) })
+        }
         
         when {
-            _selectedTag.value != null -> selectTag(_selectedTag.value)
-            _selectedCountry.value != null -> selectCountry(_selectedCountry.value)
+            _selectedTag.value != null || _selectedCountry.value != null ||
+                (_selectedNavItem.value == NavigationItem.Home && _visibleGenres.value.isEmpty() && _visibleCountries.value.isEmpty()) -> {
+                refreshHomeCounts()
+                applyFilters()
+                loadExtraFlacIfNeeded()
+            }
             _selectedNavItem.value == NavigationItem.Popular -> loadPopularStations()
-            _selectedNavItem.value == NavigationItem.Home -> loadTopStations()
+            _selectedNavItem.value == NavigationItem.Home -> loadTopStations(reuseSamples = true)
             else -> applyFilters()
         }
     }
@@ -1426,28 +1428,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyFilters() {
         val bitrates = _selectedBitrates.value
         val selectedSearchTag = _selectedSearchTag.value
-        _stations.value = _allStations.value.filter { station ->
-            (selectedSearchTag == null || stationHasTag(station, selectedSearchTag)) &&
-                matchesBitrateFilter(station, bitrates)
-        }
-
-        _genreGroups.value = _genreGroups.value.map { group ->
-            // Groups built from the cached tag/country counts carry no station list, so
-            // their count must be kept as-is rather than recomputed over an empty list.
-            group.copy(
-                filteredCount = if (group.stations.isEmpty()) group.filteredCount
-                                else group.stations.count { matchesBitrateFilter(it, bitrates) }
-            )
-        }
-
-        _tagSearchGroups.value = _tagSearchGroups.value.map { group ->
-            group.copy(filteredCount = group.stations.count { matchesBitrateFilter(it, bitrates) })
+        val allStations = _allStations.value
+        _stations.value = if (selectedSearchTag == null && bitrates.isEmpty()) {
+            allStations
+        } else {
+            allStations.filter { station ->
+                (selectedSearchTag == null || stationHasTag(station, selectedSearchTag)) &&
+                    matchesBitrateFilter(station, bitrates)
+            }
         }
 
         // Only auto-load more for sections that support server-side pagination.
         // Favourites and Recent are local lists — no API pagination needed.
         val supportsPagination = when (_selectedNavItem.value) {
-            NavigationItem.Home, NavigationItem.Popular, NavigationItem.Genres,
+            NavigationItem.Home -> _selectedTag.value != null || _selectedCountry.value != null ||
+                (_visibleGenres.value.isEmpty() && _visibleCountries.value.isEmpty())
+            NavigationItem.Popular, NavigationItem.Genres,
             NavigationItem.Countries, NavigationItem.Search -> true
             else -> false
         }
@@ -1503,12 +1499,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // since it's only set inside the launched coroutine, two near-simultaneous callers
     // (e.g. applyFilters()'s auto-backfill firing while a chained page is already in
     // flight) could otherwise both pass the check before either sets it.
-    private var loadingMoreStations = false
+    private var loadingMoreRequestId: Long? = null
 
     fun loadMoreStations(remainingRetries: Int = 0) {
-        if (!_hasMoreStations.value || _isLoading.value || loadingMoreStations) return
-        loadingMoreStations = true
         val requestId = contentRequestId
+        if (!_hasMoreStations.value || _isLoading.value || loadingMoreRequestId == requestId) return
+        loadingMoreRequestId = requestId
         viewModelScope.launch {
             _isLoading.value = true
             try {
@@ -1518,19 +1514,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     NavigationItem.Popular -> {
                         repository.searchStations(limit = 100, offset = newOffset, hideBroken = hideBroken)
                     }
-                    NavigationItem.Home, NavigationItem.Genres -> {
+                    NavigationItem.Home, NavigationItem.Genres, NavigationItem.Countries -> {
                         val tag = _selectedTag.value
-                        if (tag != null) {
-                            repository.searchStations(tag = tag.name, tagExact = true, limit = 100, offset = newOffset, hideBroken = hideBroken)
-                        } else {
-                            repository.searchStations(limit = 100, offset = newOffset, hideBroken = hideBroken)
-                        }
-                    }
-                    NavigationItem.Countries -> {
                         val country = _selectedCountry.value
-                        if (country != null) {
-                            searchCountryStations(country.name, country.iso_3166_1, offset = newOffset, hideBroken = hideBroken)
-                        } else emptyList()
+                        when {
+                            tag != null -> repository.searchStations(tag = tag.name, tagExact = true, limit = 100, offset = newOffset, hideBroken = hideBroken)
+                            country != null -> searchCountryStations(country.name, country.iso_3166_1, offset = newOffset, hideBroken = hideBroken)
+                            _selectedNavItem.value == NavigationItem.Home -> repository.searchStations(limit = 100, offset = newOffset, hideBroken = hideBroken)
+                            else -> emptyList()
+                        }
                     }
                     NavigationItem.Search -> {
                         val selectedTag = _selectedSearchTag.value
@@ -1560,7 +1552,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (isCurrentContentRequest(requestId)) {
                     _isLoading.value = false
                 }
-                loadingMoreStations = false
+                if (loadingMoreRequestId == requestId) loadingMoreRequestId = null
             }
 
             // Chain more pages if filtered count is still low
@@ -1570,15 +1562,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun loadTopStations() {
-        val requestId = beginContentRequest()
-        viewModelScope.launch {
-            _isLoading.value = true
+    private fun refreshHomeCounts() {
+        _genreGroups.value = _genreGroups.value.map { it.withHomeCount(_selectedBitrates.value) }
+    }
 
-            // Instantly update genre group counts from existing data before refreshing
-            if (_genreGroups.value.isNotEmpty()) {
-                applyFilters()
-            }
+    private fun GenreGroup.withHomeCount(bitrates: Set<BitrateFilter>): GenreGroup {
+        val catalogTotal = if (isCountry) {
+            _countries.value.find { it.name.equals(genreName, ignoreCase = true) }?.stationcount
+        } else {
+            _tags.value.find { it.name.equals(genreName, ignoreCase = true) }?.stationcount
+        }
+        val total = maxOf(catalogTotal ?: totalStations, stations.size)
+        val matches = when {
+            bitrates.isEmpty() -> total
+            sampleLoaded -> stations.count { matchesBitrateFilter(it, bitrates) }
+            else -> null
+        }
+        return copy(totalStations = total, filteredCount = matches)
+    }
+
+    private fun loadTopStations(reuseSamples: Boolean = false) {
+        val requestId = beginContentRequest()
+        homeGroupJob = viewModelScope.launch {
+            _isLoading.value = true
 
             try {
                 val selectedGenres = _visibleGenres.value
@@ -1591,73 +1597,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val topStations = repository.getTopStations(hideBroken = hideBroken)
                     if (!isCurrentContentRequest(requestId)) return@launch
                     _hasMoreStations.value = topStations.size >= 100
-                    if (_selectedBitrates.value.contains(BitrateFilter.FLAC)) {
-                        val flacStations = repository.searchStations(tag = "flac", limit = 100, hideBroken = hideBroken)
-                        if (!isCurrentContentRequest(requestId)) return@launch
-                        updateStations((topStations + flacStations).distinctBy { it.stationUuid })
-                    } else {
-                        updateStations(topStations)
-                    }
+                    updateStations(topStations)
+                    firstPageRequestId = requestId
+                    loadExtraFlacIfNeeded()
                 } else {
                     val bitrates = _selectedBitrates.value
 
-                    // Fast path: with no bitrate filter the Home tiles only need the cached
-                    // tag/country counts (loaded at startup), so the screen can render
-                    // instantly without one API request per selected category. Opening a
-                    // tile fetches its station list on demand.
-                    if (bitrates.isEmpty() && _tags.value.isNotEmpty() && _countries.value.isNotEmpty()) {
-                        val groups = buildList {
-                            selectedGenres.forEach { genre ->
-                                val tag = _tags.value.find { it.name.equals(genre, ignoreCase = true) }
-                                val total = tag?.stationcount ?: 0
-                                add(GenreGroup(genre, emptyList(), total, total, isCountry = false))
-                            }
-                            selectedCountries.forEach { country ->
-                                val c = _countries.value.find { it.name.equals(country, ignoreCase = true) }
-                                val total = c?.stationcount ?: 0
-                                add(GenreGroup(country, emptyList(), total, total, isCountry = true))
-                            }
-                        }
-                        if (isCurrentContentRequest(requestId)) {
-                            _genreGroups.value = groups
-                        }
-                        return@launch
+                    val previous = if (reuseSamples) _genreGroups.value else emptyList()
+                    val groups = (selectedGenres.map { false to it } + selectedCountries.map { true to it }).map { (isCountry, name) ->
+                        val cached = previous.find { it.genreName == name && it.isCountry == isCountry }
+                        val group = cached ?: GenreGroup(name, emptyList(), isCountry = isCountry, sampleLoaded = false)
+                        group.withHomeCount(bitrates)
                     }
-
-                    // Network path (bitrate filters active, or tag/country caches not ready).
-                    // Throttle concurrent requests and publish each group as it finishes so
-                    // the Home screen fills in progressively instead of waiting for every
-                    // category to complete.
-                    //
-                    // Tiles already on screen are kept (minus categories that are no longer
-                    // selected) and each one is REPLACED in place when its fresh data arrives.
-                    // Appending instead used to duplicate every tile (and crash the grid,
-                    // which keys items by category name) whenever Home was reloaded, e.g.
-                    // after toggling a bitrate filter.
-                    _genreGroups.value = _genreGroups.value
-                        .filter { g ->
-                            if (g.isCountry) g.genreName in selectedCountries else g.genreName in selectedGenres
-                        }
-                        .distinctBy { it.isCountry to it.genreName }
-
-                    // Each request catches its own failure. An exception escaping an async
-                    // child would cancel this launch and reach the uncaught-exception handler
-                    // (killing the app) even though await() sits inside try/catch below.
+                    _genreGroups.value = groups
+                    _hasMoreStations.value = false
                     val throttle = Semaphore(maxHomeRequestsInFlight)
-                    val deferred = selectedGenres.map { genre ->
+                    val deferred = groups.filter { !it.sampleLoaded && (bitrates.isNotEmpty() || it.totalStations == 0) }.map { group ->
                         async(Dispatchers.IO) {
                             try {
-                                throttle.withPermit { fetchHomeGenreGroup(genre, bitrates, hideBroken) }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                null
-                            }
-                        }
-                    } + selectedCountries.map { country ->
-                        async(Dispatchers.IO) {
-                            try {
-                                throttle.withPermit { fetchHomeCountryGroup(country, bitrates, hideBroken) }
+                                throttle.withPermit { fetchHomeSample(group, hideBroken) }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -1668,7 +1626,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     var failedCount = 0
                     deferred.forEach { d ->
-                        val group = d.await()
+                        val group = d.await()?.withHomeCount(bitrates)
                         if (!isCurrentContentRequest(requestId)) return@launch
                         if (group == null) {
                             failedCount++
@@ -1703,41 +1661,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Fetches stations for one Home genre category. Fetches a stable sample instead of
-     * scanning the whole category. When any bitrate filter is active, all available pages
-     * (capped by [maxHomeGroupPages]) are checked rather than stopping early once enough
-     * match; that early stop made which stations were sampled depend on the active filters,
-     * which could lower a category's shown count when adding a filter. With no bitrate
-     * filter only the first page is needed. API calls are always bounded.
-     */
-    private suspend fun fetchHomeGenreGroup(
-        genre: String,
-        bitrates: Set<BitrateFilter>,
-        hideBroken: Boolean
-    ): GenreGroup {
-        // Home categories are displayed title-cased ("Disco"), while radio-browser's
-        // tagExact search is case-sensitive and its tags are lowercase. Sending the display
-        // name made filtered Home loads (bitrate filter active, or cache not ready yet)
-        // return zero stations for such categories. Resolve the canonical tag first; when
-        // the tag cache isn't loaded yet, lowercasing is the safe fallback.
-        val apiTag = _tags.value.firstOrNull { it.name.equals(genre, ignoreCase = true) }?.name
-            ?: genre.lowercase()
-        var offset = 0
-        var allStations = repository.searchStations(tag = apiTag, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
-        var filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
-        var pages = 1
-        while (pages < maxHomeGroupPages && allStations.size >= 100 &&
-            (bitrates.isNotEmpty() || filteredCount < 100)) {
-            offset += 100
-            val moreStations = repository.searchStations(tag = apiTag, tagExact = true, limit = 100, offset = offset, hideBroken = hideBroken)
-            if (moreStations.isEmpty()) break
-            allStations = (allStations + moreStations).distinctBy { it.stationUuid }
-            filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
-            pages++
-        }
-        val total = _tags.value.find { it.name.equals(genre, ignoreCase = true) }?.stationcount ?: allStations.size
-        return GenreGroup(genre, allStations, total, filteredCount, isCountry = false)
+    private suspend fun fetchHomeSample(group: GenreGroup, hideBroken: Boolean): GenreGroup {
+        val name = group.genreName
+        val sample = if (group.isCountry) {
+            searchCountryStations(name, null, limit = homeSampleSize, hideBroken = hideBroken)
+        } else {
+            val apiTag = _tags.value.firstOrNull { it.name.equals(name, ignoreCase = true) }?.name ?: name.lowercase()
+            repository.searchStations(tag = apiTag, tagExact = true, limit = homeSampleSize, hideBroken = hideBroken)
+        }.distinctBy { it.stationUuid }
+        return group.copy(stations = sample, sampleLoaded = true)
     }
 
     /**
@@ -1750,38 +1682,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isoCode: String?,
         tag: String? = null,
         offset: Int = 0,
+        limit: Int = 100,
         hideBroken: Boolean
     ): List<Station> {
         val code = isoCode?.trim()?.takeIf { it.isNotEmpty() }
             ?: _countries.value.firstOrNull { it.name.equals(countryName, ignoreCase = true) }
                 ?.iso_3166_1?.trim()?.takeIf { it.isNotEmpty() }
         return if (code != null) {
-            repository.searchStations(countryCode = code, tag = tag, limit = 100, offset = offset, hideBroken = hideBroken)
+            repository.searchStations(countryCode = code, tag = tag, limit = limit, offset = offset, hideBroken = hideBroken)
         } else {
-            repository.searchStations(country = countryName, countryExact = true, tag = tag, limit = 100, offset = offset, hideBroken = hideBroken)
+            repository.searchStations(country = countryName, countryExact = true, tag = tag, limit = limit, offset = offset, hideBroken = hideBroken)
         }
-    }
-
-    private suspend fun fetchHomeCountryGroup(
-        country: String,
-        bitrates: Set<BitrateFilter>,
-        hideBroken: Boolean
-    ): GenreGroup {
-        var offset = 0
-        var allStations = searchCountryStations(country, null, offset = offset, hideBroken = hideBroken)
-        var filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
-        var pages = 1
-        while (pages < maxHomeGroupPages && allStations.size >= 100 &&
-            (bitrates.isNotEmpty() || filteredCount < 100)) {
-            offset += 100
-            val moreStations = searchCountryStations(country, null, offset = offset, hideBroken = hideBroken)
-            if (moreStations.isEmpty()) break
-            allStations = (allStations + moreStations).distinctBy { it.stationUuid }
-            filteredCount = allStations.count { matchesBitrateFilter(it, bitrates) }
-            pages++
-        }
-        val total = _countries.value.find { it.name.equals(country, ignoreCase = true) }?.stationcount ?: allStations.size
-        return GenreGroup(country, allStations, total, filteredCount, isCountry = true)
     }
 
     private fun loadTags() {
@@ -1792,6 +1703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val tags = repository.getTags()
                     _tags.value = tags.distinctBy { it.name }
+                    refreshHomeCounts()
                 } catch (e: Exception) {
                     if (isCurrentContentRequest(requestId)) {
                         _error.value = "Failed to load genres"
@@ -1815,6 +1727,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val countries = repository.getCountries()
                     _countries.value = countries.distinctBy { it.iso_3166_1 to it.name }
+                    refreshHomeCounts()
                 } catch (e: Exception) {
                     if (isCurrentContentRequest(requestId)) {
                         _error.value = "Failed to load countries"
@@ -2111,8 +2024,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTag(tag: Tag?) {
         if (tag == null) {
             _selectedTag.value = null
-            beginContentRequest()
-            _isLoading.value = false
+            closeCategory()
             return
         }
         // Normalize the API-visible name: a Home tile or restored backup may carry the
@@ -2128,33 +2040,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _allStations.value = emptyList()
             _stations.value = emptyList()
         }
-        _stationOffset.value = 0
-        _hasMoreStations.value = true
-        val requestId = beginContentRequest()
-        viewModelScope.launch {
-            _isLoading.value = true
-            try {
-                val isFlacFilter = _selectedBitrates.value.contains(BitrateFilter.FLAC)
-                val stations = repository.searchStations(tag = canonicalName, tagExact = true, limit = 100, hideBroken = _hideBrokenStations.value)
-                if (!isCurrentContentRequest(requestId)) return@launch
-                _hasMoreStations.value = stations.size >= 100
-                if (isFlacFilter) {
-                    val flacStations = repository.searchStations(tag = "flac", query = canonicalName, limit = 100, hideBroken = _hideBrokenStations.value)
-                    if (!isCurrentContentRequest(requestId)) return@launch
-                    updateStations((stations + flacStations).distinctBy { it.stationUuid })
-                } else {
-                    updateStations(stations)
-                }
-            } catch (e: Exception) {
-                if (isCurrentContentRequest(requestId)) {
-                    _error.value = "Failed to load stations for genre"
-                }
-            } finally {
-                if (isCurrentContentRequest(requestId)) {
-                    _isLoading.value = false
-                    applyFilters()
-                }
-            }
+        loadCategory("genre") {
+            repository.searchStations(tag = canonicalName, tagExact = true, limit = 100, hideBroken = _hideBrokenStations.value)
         }
     }
 
@@ -2165,39 +2052,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _lastBrowsedCategory.value = country.name
         }
         if (country == null) {
-            beginContentRequest()
-            _isLoading.value = false
+            closeCategory()
             return
         }
         if (isNewCountry) {
             _allStations.value = emptyList()
             _stations.value = emptyList()
         }
+        loadCategory("country") {
+            searchCountryStations(country.name, country.iso_3166_1, hideBroken = _hideBrokenStations.value)
+        }
+    }
+
+    private fun closeCategory() {
+        if (_selectedNavItem.value == NavigationItem.Home) {
+            loadTopStations(reuseSamples = true)
+        } else {
+            beginContentRequest()
+            _isLoading.value = false
+        }
+    }
+
+    private var firstPageRequestId: Long? = null
+    private var flacRequestId: Long? = null
+
+    private fun loadCategory(kind: String, firstPage: suspend () -> List<Station>) {
         _stationOffset.value = 0
         _hasMoreStations.value = true
         val requestId = beginContentRequest()
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                val isFlacFilter = _selectedBitrates.value.contains(BitrateFilter.FLAC)
-                val stations = searchCountryStations(country.name, country.iso_3166_1, hideBroken = _hideBrokenStations.value)
+                val stations = firstPage()
                 if (!isCurrentContentRequest(requestId)) return@launch
                 _hasMoreStations.value = stations.size >= 100
-                if (isFlacFilter) {
-                    val flacStations = searchCountryStations(country.name, country.iso_3166_1, tag = "flac", hideBroken = _hideBrokenStations.value)
-                    if (!isCurrentContentRequest(requestId)) return@launch
-                    updateStations((stations + flacStations).distinctBy { it.stationUuid })
-                } else {
-                    updateStations(stations)
-                }
+                updateStations(stations)
+                firstPageRequestId = requestId
+                loadExtraFlacIfNeeded()
             } catch (e: Exception) {
                 if (isCurrentContentRequest(requestId)) {
-                    _error.value = "Failed to load stations for country"
+                    _hasMoreStations.value = false
+                    _error.value = "Failed to load stations for $kind"
                 }
             } finally {
                 if (isCurrentContentRequest(requestId)) {
                     _isLoading.value = false
                     applyFilters()
+                }
+            }
+        }
+    }
+
+    private fun loadExtraFlacIfNeeded() {
+        val requestId = contentRequestId
+        if (firstPageRequestId != requestId || flacRequestId == requestId ||
+            BitrateFilter.FLAC !in _selectedBitrates.value) return
+        val tag = _selectedTag.value
+        val country = _selectedCountry.value
+        val hideBroken = _hideBrokenStations.value
+        flacRequestId = requestId
+        viewModelScope.launch {
+            try {
+                val extra = when {
+                    tag != null -> repository.searchStations(tag = "flac", query = tag.name, hideBroken = hideBroken)
+                        .filter { stationHasTag(it, tag.name) }
+                    country != null -> searchCountryStations(country.name, country.iso_3166_1, tag = "flac", hideBroken = hideBroken)
+                    else -> repository.searchStations(tag = "flac", hideBroken = hideBroken)
+                }
+                if (isCurrentContentRequest(requestId)) {
+                    updateStations((_allStations.value + extra).distinctBy { it.stationUuid })
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isCurrentContentRequest(requestId)) {
+                    flacRequestId = null
+                    _error.value = "Failed to load additional FLAC stations"
                 }
             }
         }
@@ -2279,16 +2209,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val _searchFocusTrigger = MutableStateFlow(0)
-    val searchFocusTrigger: StateFlow<Int> = _searchFocusTrigger
-
     fun clearSearch() {
         searchJob?.cancel()
         beginContentRequest()
         _isLoading.value = false
         _searchQuery.value = ""
         clearSearchResults()
-        _searchFocusTrigger.value++
     }
 
     private fun clearSearchResults() {
@@ -2311,35 +2237,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val hideBroken = _hideBrokenStations.value
-                var offset = 0
-                var allResults = repository.searchStations(tag = tagQuery, limit = 100, offset = offset, hideBroken = hideBroken)
-                var retries = 0
-                while (retries < 5 && allResults.size >= 100) {
-                    offset += 100
-                    val more = repository.searchStations(tag = tagQuery, limit = 100, offset = offset, hideBroken = hideBroken)
-                    if (more.isEmpty()) break
-                    allResults = (allResults + more).distinctBy { it.stationUuid }
-                    retries++
+                val pageSize = 100
+                val stationsById = linkedMapOf<String, Station>()
+                for (page in 0 until 6) {
+                    val results = repository.searchStations(tag = tagQuery, limit = pageSize, offset = page * pageSize, hideBroken = hideBroken)
+                    if (!isCurrentContentRequest(requestId)) return@launch
+                    for (station in results) stationsById.putIfAbsent(station.stationUuid, station)
+                    if (results.size < pageSize) break
                 }
-
-                if (!isCurrentContentRequest(requestId) || _searchQuery.value != tagQuery) return@launch
+                if (_searchQuery.value != tagQuery) return@launch
+                val allResults = stationsById.values.toList()
                 
                 val tagMap = mutableMapOf<String, MutableList<Station>>()
                 allResults.forEach { station ->
-                    station.tags.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { tag ->
-                        tagMap.getOrPut(tag) { mutableListOf() }.add(station)
+                    for (rawTag in station.tags.split(',')) {
+                        val tag = rawTag.trim()
+                        if (tag.isNotEmpty() && tag.contains(tagQuery, ignoreCase = true)) {
+                            tagMap.getOrPut(tag) { mutableListOf() }.add(station)
+                        }
                     }
                 }
                 
                 _tagSearchGroups.value = tagMap.entries
-                    .filter { it.key.contains(tagQuery, ignoreCase = true) }
                     .sortedByDescending { it.value.size }
                     .map { (tag, stations) ->
                         GenreGroup(
                             genreName = tag,
                             stations = stations,
                             totalStations = stations.size,
-                            filteredCount = stations.size
+                            filteredCount = stations.count { matchesBitrateFilter(it, _selectedBitrates.value) }
                         )
                     }
                 

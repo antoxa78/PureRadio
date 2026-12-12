@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.7] - 2026-12-12
+
+### Added
+- **Night Frequency app icon**: a new adaptive launcher icon with a themed monochrome layer, a matching in-app station placeholder, and a PureRadio banner for the Android TV home screen.
+
+### Changed
+- **Home screen polish**: GENRE/COUNTRY badges distinguish tiles with the same name, count chips are easier to read, and artwork colours and image URLs are cached per tile.
+- **Bitrate controls**: a compact **Bitrate** label and selectable chips with check marks, localized in English, Russian and Ukrainian.
+- **Station counts**: proper singular and plural forms (for example “1 station”) in lists, tiles and Settings.
+- **Performance**: tag searches de-duplicate pages as they arrive, screensaver animations only run in Station Info mode, and waveform bars stop animating while playback is paused.
+
+### Fixed
+- **Bitrate filters in an open genre or country** now filter the stations already loaded and fetch FLAC additions separately, instead of resetting the list and its pagination.
+- **Country pagination after browsing Home** no longer includes stations from unrelated countries on later pages.
+- **Back from a Home category** restores focus to the tile that was opened, including when a genre and a country share a name.
+- **Home bitrate counts** use a cached sample of up to 200 stations per group, so toggling filters reuses the same sample and counts stay consistent.
+- Tag-search group counts update immediately when bitrate filters change.
+
 ## [1.4.6] - 2026-12-12
 
 ### Fixed

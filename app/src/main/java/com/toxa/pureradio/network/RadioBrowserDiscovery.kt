@@ -38,7 +38,4 @@ object RadioBrowserDiscovery {
         baseUrl
     }
 
-    fun reset() {
-        currentBaseUrl = null
-    }
 }

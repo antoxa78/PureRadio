@@ -41,7 +41,6 @@
     <string name="search_loading">Поиск...</string>
     <string name="search_empty_hint">Введите поисковый запрос</string>
     <string name="search_tag_filter_hint">Найдено %1$d станций — выберите тег для фильтрации</string>
-    <string name="stations_count">(%1$d станций)</string>
     <string name="settings_quit_confirmation_desc">Запрашивать подтверждение перед выходом</string>
     <string name="settings_auto_reconnect_desc">Пытаться переподключиться при обрыве потока</string>
     <string name="settings_extra_buffering_desc">Увеличить размер буфера (увеличивает время запуска)</string>
@@ -89,7 +88,7 @@
     <string name="restore_confirm_title">Вы уверены?</string>
     <string name="restore_confirm_message">Это удалит все ваши текущие избранные станции и категории главного экрана и заменит их данными из файла.</string>
 
-    <string name="bitrate_filter_label">Фильтр по битрейту: </string>
+    <string name="bitrate_filter_label">Битрейт</string>
     <string name="bitrate_low">Низкий (&lt;192)</string>
     <string name="bitrate_high">Высокий (&gt;=192)</string>
     <string name="bitrate_flac">FLAC</string>
@@ -98,7 +97,12 @@
     <string name="country_badge">СТРАНА</string>
     <string name="genres_section_header">ЖАНРЫ</string>
     <string name="countries_section_header">СТРАНЫ</string>
-    <string name="count_stations_plain">%1$d станций</string>
+    <plurals name="station_count">
+        <item quantity="one">%1$d станция</item>
+        <item quantity="few">%1$d станции</item>
+        <item quantity="many">%1$d станций</item>
+        <item quantity="other">%1$d станции</item>
+    </plurals>
 
     <string name="settings_activate_screensaver">Включить заставку</string>
     <string name="settings_activate_screensaver_desc">Автоматически включать во время воспроизведения</string>
@@ -150,7 +154,6 @@
     <string name="last_synced_format">Синхронизировано: %1$s • Станций доступно: %2$s</string>
     <string name="last_synced_never">Никогда</string>
 
-    <string name="interface_content_header">ИНТЕРФЕЙС И КОНТЕНТ</string>
     <string name="settings_home_curation">Настройка главного экрана</string>
     <string name="settings_home_curation_desc">Выберите жанры, отображаемые на главной панели</string>
     <string name="settings_home_countries">Страны на главной</string>

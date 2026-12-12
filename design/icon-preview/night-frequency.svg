@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Night Frequency: an amber sun cut by an audio waveform">
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffd77a"/><stop offset=".5" stop-color="#ff9d63"/><stop offset="1" stop-color="#f56681"/>
+    </linearGradient>
+    <mask id="signal">
+      <circle cx="54" cy="54" r="31.5" fill="white"/>
+      <path d="M17 58h19l5-9 7 18 9-33 7 26 5-8 4 6h17"
+            fill="none" stroke="black" stroke-width="5" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect width="108" height="108" fill="#2a183d"/>
+  <rect width="108" height="108" fill="url(#sun)" mask="url(#signal)"/>
+</svg>
