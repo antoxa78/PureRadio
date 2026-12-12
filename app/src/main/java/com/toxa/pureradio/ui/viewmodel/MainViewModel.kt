@@ -429,8 +429,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * The service (and its player) outlive this ViewModel: audio keeps playing after the
-     * Activity is closed (PiP window dismissed, app swiped away, Activity destroyed by the
-     * system). When the app is opened again a fresh ViewModel binds to that still-running
+     * Activity is closed (app swiped away, Activity destroyed by the system). When the app
+     * is opened again a fresh ViewModel binds to that still-running
      * player, so pull the current station / play state back from it — otherwise the UI shows
      * nothing playing while audio is audible, with no Now Playing bar to stop it.
      */
@@ -2622,7 +2622,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Deliberately not releasing/stopping the player here: the service owns its
         // lifecycle now, so playback keeps running if this ViewModel is only being
         // cleared because its Activity is being recreated or backgrounded. Explicit
-        // "stop the app" flows (Exit, the PiP stop action) already call stopPlayback().
+        // "stop the app" flows (Exit) already call stopPlayback().
         player = null
         playbackService = null
     }

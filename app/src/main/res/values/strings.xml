@@ -70,8 +70,6 @@
     <string name="action_close">Close</string>
     <string name="action_save_here">SAVE HERE</string>
     <string name="content_desc_back">Back</string>
-    <string name="content_desc_open">Open</string>
-    <string name="content_desc_close">Close</string>
     <string name="content_desc_previous">Previous</string>
     <string name="content_desc_next">Next</string>
     <string name="content_desc_favorite">Favorite</string>
@@ -175,9 +173,6 @@
     <!-- Load more -->
     <string name="loading_ellipsis">Loading…</string>
     <string name="load_more_stations">Load More Stations</string>
-
-    <!-- Picture-in-Picture fallback -->
-    <string name="pip_unavailable_notice">Picture-in-Picture isn\'t available here, but playback will keep going in the background — check the notification to control it.</string>
 
     <!-- File picker -->
     <string name="file_picker_backup_title">Backup Data</string>

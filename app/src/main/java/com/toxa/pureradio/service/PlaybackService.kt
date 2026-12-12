@@ -22,7 +22,7 @@ import com.toxa.pureradio.MainActivity
 /**
  * Hosts the [ExoPlayer] and [MediaSession] as a proper foreground service so that
  * playback survives the app leaving the foreground (screen off, Home button, the
- * Picture-in-Picture window being swiped away, etc.) and so the system shows a
+ * app being swiped away, etc.) and so the system shows a
  * standard media notification with lock-screen / notification-shade controls.
  *
  * The app's own UI (MainViewModel) binds to this service directly (see [LocalBinder])

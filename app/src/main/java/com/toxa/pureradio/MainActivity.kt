@@ -2,23 +2,10 @@ package com.toxa.pureradio
 
 import android.os.Bundle
 import android.net.Uri
-import android.content.pm.PackageManager
-import android.widget.Toast
-import android.app.PictureInPictureParams
-import android.app.RemoteAction
-import android.graphics.drawable.Icon
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.app.Activity
-import android.content.IntentFilter
-import android.util.Rational
-import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,7 +76,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicVideo
-import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -174,7 +160,6 @@ import com.toxa.pureradio.ui.viewmodel.GenreGroup
 import com.toxa.pureradio.ui.viewmodel.MainViewModel
 import com.toxa.pureradio.ui.viewmodel.NavigationItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.text.SimpleDateFormat
@@ -189,33 +174,11 @@ import java.util.Locale
 @OptIn(ExperimentalTvMaterial3Api::class)
 class MainActivity : AppCompatActivity() {
     private val viewModel: MainViewModel by viewModels()
-    private val isInPipMode = mutableStateOf(false)
-    // Shown at most once per process: reassures the user that leaving the app doesn't
-    // stop playback even when Picture-in-Picture itself can't be entered (older devices,
-    // PiP disabled by the user/OEM, etc.) — audio keeps going via PlaybackService's
-    // foreground notification either way.
-    private var pipFallbackNoticeShown = false
-
-    private val stopReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "ACTION_STOP_RADIO") {
-                viewModel.stopPlayback()
-                finish()
-            }
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        androidx.core.content.ContextCompat.registerReceiver(
-            this,
-            stopReceiver,
-            IntentFilter("ACTION_STOP_RADIO"),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
-        )
         setContent {
-            val isPip by isInPipMode
             val isInitialized by viewModel.isInitialized.collectAsState()
             var splashElapsed by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
@@ -228,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             val showSplash by remember { derivedStateOf { !isInitialized || !splashElapsed } }
             // Without this, Back during the splash fell through to the system and closed the
             // app with no confirmation (MainScreen's own Back handling isn't there yet).
-            BackHandler(enabled = showSplash && !isPip) { }
+            BackHandler(enabled = showSplash) { }
             val appTheme by viewModel.appTheme.collectAsState()
             PureRadioTheme(theme = appTheme) {
                 Surface(
@@ -240,13 +203,11 @@ class MainActivity : AppCompatActivity() {
                         },
                     shape = RectangleShape,
                     colors = SurfaceDefaults.colors(
-                        containerColor = if (isPip) Color.Transparent else MaterialTheme.colorScheme.background
+                        containerColor = MaterialTheme.colorScheme.background
                     )
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (isPip) {
-                            PipContent(viewModel)
-                        } else if (showSplash) {
+                        if (showSplash) {
                             SplashScreen()
                         } else {
                             // Subtle background gradient
@@ -270,216 +231,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
-        // Keep the PiP parameters in sync with playback. On Android 12+ auto-enter must be
-        // configured BEFORE the user leaves the app (setting it in onUserLeaveHint is too
-        // late), and it must be switched off again when nothing is playing.
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                combine(
-                    viewModel.isPlaying,
-                    viewModel.currentStation,
-                    viewModel.mediaMetadata
-                ) { _, _, _ -> Unit }.collect { refreshPipParams() }
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        try { unregisterReceiver(stopReceiver) } catch (_: Exception) {}
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        enterPipIfPlaying()
-    }
-
-    private fun isPipSupported(): Boolean =
-        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-
-    /** Builds PiP params for the current station; null when nothing is playing. */
-    private fun buildPipParams(): PictureInPictureParams? {
-        val station = viewModel.currentStation.value ?: return null
-        if (!viewModel.isPlaying.value) return null
-        val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(239, 100))
-
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            // Only ever enabled while something is playing (see refreshPipParams).
-            builder.setAutoEnterEnabled(true)
-        }
-
-        val metadata = viewModel.mediaMetadata.value
-        val stopIntent = PendingIntent.getBroadcast(
-            this,
-            1,
-            Intent("ACTION_STOP_RADIO").setPackage(packageName),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stopAction = RemoteAction(
-            Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-            "Close",
-            "Stop Radio",
-            stopIntent
-        )
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        val openAction = RemoteAction(
-            Icon.createWithResource(this, android.R.drawable.ic_menu_revert),
-            "Open",
-            "Open App",
-            openIntent
-        )
-        builder.setActions(listOf(openAction, stopAction))
-
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            val title = if (!metadata?.title.isNullOrEmpty()) metadata?.title.toString() else station.name
-            builder.setTitle(title)
-            builder.setSubtitle(station.name)
-        }
-        return builder.build()
-    }
-
-    /** Pushes the current params to the system (updates auto-enter and the PiP title). */
-    private fun refreshPipParams() {
-        if (!isPipSupported()) return
-        val params = buildPipParams() ?: run {
-            // Not playing: make sure auto-enter is switched off.
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                try {
-                    setPictureInPictureParams(
-                        PictureInPictureParams.Builder().setAutoEnterEnabled(false).build()
-                    )
-                } catch (_: Exception) {}
-            }
-            return
-        }
-        try { setPictureInPictureParams(params) } catch (_: Exception) {}
-    }
-
-    /**
-     * Called when the user presses Home. enterPictureInPictureMode() is required on
-     * Android 11 and lower (there is no auto-enter there) and harmless on newer versions,
-     * where auto-enter may already be doing the same thing.
-     */
-    private fun enterPipIfPlaying() {
-        if (!viewModel.isPlaying.value || viewModel.currentStation.value == null) return
-        if (!isPipSupported()) {
-            showPipFallbackNoticeOnce()
-            return
-        }
-        val params = buildPipParams() ?: return
-        try {
-            if (!enterPictureInPictureMode(params)) showPipFallbackNoticeOnce()
-        } catch (e: Exception) {
-            showPipFallbackNoticeOnce()
-        }
-    }
-
-    /**
-     * Lets the user know — once per process — that leaving the app is safe even when PiP
-     * can't be entered: playback continues in the background via [PlaybackService]'s
-     * notification, it just won't show the floating PiP window on top of whatever they
-     * switch to.
-     */
-    private fun showPipFallbackNoticeOnce() {
-        if (pipFallbackNoticeShown) return
-        pipFallbackNoticeShown = true
-        Toast.makeText(this, getString(R.string.pip_unavailable_notice), Toast.LENGTH_LONG).show()
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        isInPipMode.value = isInPictureInPictureMode
     }
 }
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun PipContent(viewModel: MainViewModel) {
-    val currentStation by viewModel.currentStation.collectAsState()
-    val mediaMetadata by viewModel.mediaMetadata.collectAsState()
-    
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f)),
-        contentAlignment = Alignment.Center
-    ) {
-        currentStation?.let { station ->
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.size(54.dp),
-                    colors = SurfaceDefaults.colors(containerColor = Color.White.copy(alpha = 0.1f))
-                ) {
-                    AsyncImage(
-                        model = if (station.favicon.isNotEmpty()) station.favicon else R.drawable.ic_radio_logo,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize().padding(6.dp),
-                        contentScale = ContentScale.Fit,
-                        error = coil.compose.rememberAsyncImagePainter(R.drawable.ic_radio_logo)
-                    )
-                }
-                
-                Column(modifier = Modifier.weight(1f)) {
-                    val displayTitle = if (!mediaMetadata?.title.isNullOrEmpty()) {
-                        mediaMetadata?.title.toString()
-                    } else {
-                        station.name
-                    }
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = station.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(end = 8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.OpenInFull,
-                        contentDescription = stringResource(R.string.content_desc_open),
-                        modifier = Modifier.size(24.dp),
-                        tint = readableAccent()
-                    )
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = stringResource(R.string.content_desc_close),
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                    )
-                }
-            }
-        }
-    }
-}
-
 
 @Composable
 fun SplashScreen() {
@@ -1022,7 +775,7 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     // (No storage-permission prompt at start-up any more: it used to send the user to the
-    // system "All files access" screen on every launch and on every return from PiP.)
+    // system "All files access" screen on every launch and every time the app resumed.)
 
     LaunchedEffect(error) {
         if (error != null) {

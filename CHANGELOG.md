@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.8] - 2026-12-12
+
+### Removed
+- **Picture-in-Picture mini-player**: leaving the app no longer opens a floating player window. Background playback still continues from the media notification.
+
 ## [1.4.7] - 2026-12-12
 
 ### Added

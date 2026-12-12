@@ -68,8 +68,6 @@
     <string name="action_close">Закрыть</string>
     <string name="action_save_here">СОХРАНИТЬ ЗДЕСЬ</string>
     <string name="content_desc_back">Назад</string>
-    <string name="content_desc_open">Открыть</string>
-    <string name="content_desc_close">Закрыть</string>
     <string name="content_desc_previous">Предыдущая</string>
     <string name="content_desc_next">Следующая</string>
     <string name="content_desc_favorite">Избранное</string>
@@ -162,8 +160,6 @@
 
     <string name="loading_ellipsis">Загрузка…</string>
     <string name="load_more_stations">Загрузить ещё станции</string>
-
-    <string name="pip_unavailable_notice">Режим "картинка в картинке" здесь недоступен, но воспроизведение продолжится в фоновом режиме — управляйте им через уведомление.</string>
 
     <string name="file_picker_backup_title">Резервное копирование данных</string>
     <string name="go_to_parent_directory">Перейти в родительскую папку</string>
